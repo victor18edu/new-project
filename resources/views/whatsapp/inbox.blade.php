@@ -69,59 +69,9 @@
                 </div>
             </form>
 
-            <ul class="divide-y divide-slate-100">
-                @forelse ($contacts as $item)
-                    <li>
-                        <a href="{{ route('web.whatsapp.inbox.contact', $item) }}" @class([
-                            'block px-4 py-3 transition',
-                            'bg-emerald-50' => $selected?->id === $item->id,
-                            'hover:bg-slate-50' => $selected?->id !== $item->id,
-                        ])>
-                            <div class="flex items-start gap-3">
-                                <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700">
-                                    {{ strtoupper(mb_substr($item->name, 0, 1)) }}
-                                </span>
-
-                                <div class="min-w-0 flex-1">
-                                    <div class="flex items-baseline justify-between gap-2">
-                                        <p class="truncate text-sm font-semibold text-slate-900">{{ $item->name }}</p>
-                                        @if ($item->latest_sent_at || $item->latest_created_at)
-                                            <time class="shrink-0 text-xs text-slate-400">{{ \Illuminate\Support\Carbon::parse($item->latest_sent_at ?? $item->latest_created_at)->format('d/m H:i') }}</time>
-                                        @endif
-                                    </div>
-
-                                    <p class="truncate text-xs text-slate-500">
-                                        {{ $item->company?->trade_name ?? 'Sem empresa' }}
-                                        @if ($item->customerCategory)
-                                            · {{ $item->customerCategory->name }}
-                                        @endif
-                                        @if ($item->assignedUser)
-                                            · {{ $item->assignedUser->name }}
-                                        @endif
-                                    </p>
-
-                                    <p class="mt-1 truncate text-sm text-slate-600">
-                                        @if ($item->latest_direction === 'outbound')
-                                            <span class="text-slate-400">Você:</span>
-                                        @endif
-                                        {{ $item->latest_body ?: 'Sem mensagens ainda' }}
-                                    </p>
-                                </div>
-                            </div>
-                        </a>
-                    </li>
-                @empty
-                    <li class="px-4 py-10 text-center text-sm text-slate-500">
-                        Nenhuma conversa encontrada.
-                    </li>
-                @endforelse
-            </ul>
-
-            @if ($contacts->hasPages())
-                <div class="border-t border-slate-200 p-3">
-                    {{ $contacts->links() }}
-                </div>
-            @endif
+            <div data-sidebar data-sidebar-url="{{ route('web.whatsapp.inbox.sidebar') }}" data-selected-id="{{ $selected?->id ?? 0 }}" data-q="{{ $search }}" data-operator-id="{{ $operatorId }}" data-category-id="{{ $categoryId }}" data-instance-id="{{ $instanceId }}">
+                @include('whatsapp._sidebar_list', ['contacts' => $contacts, 'selected' => $selected])
+            </div>
         </section>
 
         <section class="flex h-[75vh] min-h-[32rem] flex-col overflow-hidden rounded-2xl bg-white shadow-xl shadow-slate-900/5 ring-1 ring-slate-200/80">
@@ -182,6 +132,7 @@
                         'storeRoute' => $storeRoute,
                         'instances' => $instances,
                         'defaultInstanceId' => $defaultInstanceId,
+                        'instanceId' => $instanceId,
                     ])
                 </div>
             @else
@@ -197,4 +148,40 @@
             @endif
         </section>
     </div>
+
+    <script>
+        (() => {
+            const sidebar = document.querySelector('[data-sidebar]');
+            if (!sidebar) return;
+            let polling = false;
+            let timer = null;
+            const poll = async () => {
+                if (polling || document.visibilityState !== 'visible') return;
+                polling = true;
+                try {
+                    const url = new URL(sidebar.dataset.sidebarUrl, window.location.origin);
+                    ['q','operator_id','category_id','instance_id','selected_id'].forEach((k) => {
+                        const v = sidebar.dataset[k.replace(/_([a-z])/g, (_, c) => c.toUpperCase())] ?? sidebar.dataset[k] ?? '';
+                        if (v) url.searchParams.set(k, v);
+                    });
+                    // dataset keys: q, operatorId, categoryId, instanceId, selectedId
+                    url.searchParams.set('q', sidebar.dataset.q || '');
+                    url.searchParams.set('operator_id', sidebar.dataset.operatorId || '');
+                    url.searchParams.set('customer_category_id', sidebar.dataset.categoryId || '');
+                    url.searchParams.set('instance_id', sidebar.dataset.instanceId || '');
+                    url.searchParams.set('selected_id', sidebar.dataset.selectedId || '0');
+                    const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' });
+                    if (res.status === 401 || res.status === 419) { window.location.reload(); return; }
+                    if (!res.ok) return;
+                    const data = await res.json();
+                    if (typeof data.html === 'string') sidebar.innerHTML = data.html;
+                } catch (_) {}
+                finally { polling = false; }
+            };
+            const start = () => { if (!timer) timer = setInterval(poll, 10000); };
+            const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
+            document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { poll(); start(); } else stop(); });
+            start();
+        })();
+    </script>
 @endsection

@@ -13,8 +13,10 @@ use App\Models\WhatsAppInstance;
 use App\Models\WhatsAppMessage;
 use App\Support\OperatorRole;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
@@ -67,6 +69,120 @@ class WhatsAppInboxController extends Controller
 
         return redirect()->route('web.whatsapp.inbox.contact', $selected)
             ->with('status', 'Atendimento assumido com sucesso.');
+    }
+
+    public function updates(Request $request, Contact $contact): JsonResponse
+    {
+        Gate::authorize('viewInbox', Contact::class);
+
+        $selected = $this->scopedContacts()->findOrFail($contact->getKey());
+        Gate::authorize('viewConversation', $selected);
+
+        $afterId = max(0, (int) $request->query('after_id', 0));
+        $instanceId = (string) $request->query('instance_id', '');
+        $since = $this->parseSince($request->query('since'));
+
+        $base = $selected->whatsappMessages()
+            ->when($instanceId !== '', fn (Builder $query) => $query->where('whatsapp_instance_id', $instanceId));
+
+        $latestId = (int) (clone $base)->max('id');
+
+        $messages = collect();
+        $deletedIds = [];
+
+        if ($afterId > 0) {
+            $newMessages = (clone $base)
+                ->with(['sender:id,name', 'editor:id,name', 'instance:id,name,label'])
+                ->where('id', '>', $afterId)
+                ->orderBy('id')
+                ->limit(50)
+                ->get();
+
+            $changedMessages = collect();
+            if ($since !== null) {
+                $changedMessages = (clone $base)
+                    ->with(['sender:id,name', 'editor:id,name', 'instance:id,name,label'])
+                    ->where('id', '<=', $afterId)
+                    ->where('updated_at', '>', $since)
+                    ->orderBy('id')
+                    ->limit(50)
+                    ->get();
+
+                $deletedIds = (clone $base)
+                    ->withTrashed()
+                    ->whereNotNull('deleted_at')
+                    ->where('id', '<=', $afterId)
+                    ->where('deleted_at', '>', $since)
+                    ->pluck('id')
+                    ->all();
+            }
+
+            $messages = $newMessages->concat($changedMessages)->unique('id')->values();
+        }
+
+        $payload = $messages->map(function (WhatsAppMessage $message) use ($selected): array {
+            return [
+                'id' => $message->id,
+                'deleted' => false,
+                'html' => view('whatsapp._message', ['message' => $message, 'contact' => $selected])->render(),
+            ];
+        })->all();
+
+        foreach ($deletedIds as $deletedId) {
+            $payload[] = ['id' => (int) $deletedId, 'deleted' => true, 'html' => null];
+        }
+
+        return response()->json([
+            'messages' => $payload,
+            'latest_id' => $latestId,
+            'server_time' => now()->toIso8601String(),
+        ]);
+    }
+
+    public function sidebar(Request $request): JsonResponse
+    {
+        Gate::authorize('viewInbox', Contact::class);
+
+        $search = trim((string) $request->query('q', ''));
+        $operatorId = (string) $request->query('operator_id', '');
+        $categoryId = (string) $request->query('customer_category_id', '');
+        $instanceId = (string) $request->query('instance_id', '');
+        $selectedId = (int) $request->query('selected_id', 0);
+
+        $contacts = $this->scopedContacts($operatorId, $categoryId, $instanceId)
+            ->when($search !== '', function (Builder $query) use ($search): void {
+                $query->where(function (Builder $query) use ($search): void {
+                    $query->where('contacts.name', 'like', "%{$search}%")
+                        ->orWhere('contacts.phone', 'like', "%{$search}%")
+                        ->orWhere('contacts.whatsapp', 'like', "%{$search}%")
+                        ->orWhere('companies.trade_name', 'like', "%{$search}%");
+                });
+            })
+            ->orderByRaw('COALESCE(latest_message.latest_sent_at, latest_message.latest_created_at) DESC')
+            ->orderByDesc('contacts.updated_at')
+            ->orderByDesc('contacts.id')
+            ->paginate(15)
+            ->withQueryString()
+            ->setPath(route('web.whatsapp.inbox'));
+
+        $selected = $selectedId > 0 ? Contact::query()->find($selectedId) : null;
+
+        return response()->json([
+            'html' => view('whatsapp._sidebar_list', ['contacts' => $contacts, 'selected' => $selected])->render(),
+        ]);
+    }
+
+    private function parseSince(mixed $value): ?Carbon
+    {
+        if (! is_string($value) || trim($value) === '') {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($value);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     private function renderInbox(Request $request, ?Contact $selected = null): View

@@ -37,9 +37,13 @@ Route::middleware([
         ->name('web.whatsapp.history');
     Route::post('whatsapp/atendimentos/{attendance}/encerrar', [WhatsAppHistoryController::class, 'close'])
         ->name('web.whatsapp.history.close');
+    Route::get('whatsapp/sidebar-updates', [WhatsAppInboxController::class, 'sidebar'])
+        ->name('web.whatsapp.inbox.sidebar');
 
     Route::get('whatsapp/{contact}', [WhatsAppInboxController::class, 'show'])
         ->name('web.whatsapp.inbox.contact');
+    Route::get('whatsapp/{contact}/updates', [WhatsAppInboxController::class, 'updates'])
+        ->name('web.whatsapp.inbox.updates');
     Route::post('whatsapp/{contact}', [WhatsAppInboxController::class, 'store'])
         ->name('web.whatsapp.inbox.store');
     Route::post('whatsapp/{contact}/assumir', [WhatsAppInboxController::class, 'assume'])

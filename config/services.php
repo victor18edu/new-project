@@ -45,6 +45,7 @@ return [
         'instance' => env('EVOLUTION_INSTANCE', 'crm'),
         'webhook_token' => env('EVOLUTION_WEBHOOK_TOKEN'),
         'webhook_url' => env('EVOLUTION_WEBHOOK_URL', 'http://host.docker.internal:8000/api/v1/whatsapp/webhook'),
+        'verify' => env('EVOLUTION_VERIFY_SSL', true),
     ],
 
 ];

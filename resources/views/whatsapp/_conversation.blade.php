@@ -1,122 +1,22 @@
 @php
-    $statusLabels = [
-        'queued' => 'Na fila',
-        'sent' => 'Enviada',
-        'delivered' => 'Entregue',
-        'read' => 'Lida',
-        'failed' => 'Falhou',
-        'received' => 'Recebida',
-    ];
     $instances = collect($instances ?? []);
     $defaultInstanceId = $defaultInstanceId ?? $instances->first()?->id;
 @endphp
 
 @if (filled($contact->whatsapp))
-    <div class="flex min-h-0 flex-1 flex-col gap-4">
+    <div class="flex min-h-0 flex-1 flex-col gap-4"
+         data-conversation
+         data-contact-id="{{ $contact->id }}"
+         data-updates-url="{{ route('web.whatsapp.inbox.updates', $contact) }}"
+         data-instance-id="{{ $instanceId ?? request('instance_id') ?? '' }}"
+         data-last-id="{{ $messages->last()?->id ?? 0 }}"
+         data-on-first-page="{{ $messages->onFirstPage() ? '1' : '0' }}">
         <div data-chat-scroll class="min-h-0 flex-1 overflow-y-auto pr-1">
-            <div class="space-y-4">
+            <div class="space-y-4" data-messages-container>
                 @forelse ($messages as $message)
-                    <div class="flex {{ $message->direction === 'outbound' ? 'justify-end' : 'justify-start' }}"
-                         x-data="{
-                             editing: false,
-                             body: @js($message->body),
-                         }">
-                        <div @class([
-                            'max-w-[85%] rounded-2xl px-4 py-3 text-sm shadow-sm sm:max-w-[70%]',
-                            'bg-emerald-50 text-emerald-950' => $message->direction === 'outbound',
-                            'bg-slate-100 text-slate-800' => $message->direction === 'inbound',
-                        ])>
-                            <template x-if="! editing">
-                                <p class="whitespace-pre-line break-words">{{ $message->body }}</p>
-                            </template>
-
-                            <template x-if="editing">
-                                <form method="POST" action="{{ route('web.whatsapp.messages.update', [$contact, $message]) }}" class="space-y-2">
-                                    @csrf
-                                    @method('PUT')
-
-                                    <textarea x-model="body" name="body" rows="3" maxlength="4096" required
-                                              class="block w-full min-w-[16rem] rounded-lg border-slate-300 text-sm text-slate-900 shadow-sm focus:border-indigo-500 focus:ring-indigo-500"></textarea>
-
-                                    @if (filled($message->provider_message_id))
-                                        <p class="text-xs opacity-70">Ao salvar, a edição também será aplicada no WhatsApp.</p>
-                                    @endif
-
-                                    <div class="flex justify-end gap-2">
-                                        <button type="button" @click="editing = false"
-                                                class="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-white/60">
-                                            Cancelar
-                                        </button>
-                                        <button type="submit"
-                                                class="rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500">
-                                            Salvar
-                                        </button>
-                                    </div>
-                                </form>
-                            </template>
-
-                            <p class="mt-1 text-xs opacity-70">
-                                {{ ($message->sent_at ?? $message->created_at)?->format('d/m/Y H:i') }}
-                                · {{ $statusLabels[$message->status] ?? $message->status }}
-                                @if ($message->instance)
-                                    · {{ $message->instance->label ?: $message->instance->name }}
-                                @endif
-                                @if ($message->status === 'failed' && filled(data_get($message->metadata, 'provider_status')))
-                                    · HTTP {{ data_get($message->metadata, 'provider_status') }}
-                                @endif
-                                @if ($message->direction === 'outbound' && $message->sender)
-                                    · {{ $message->sender->name }}
-                                @endif
-                                @if ($message->edited_at)
-                                    · @if (($message->metadata['remote_edit'] ?? null) === 'edited')
-                                        @if (($message->metadata['remote_edit_source'] ?? null) === 'phone')
-                                            editado no celular
-                                        @else
-                                            editado no WhatsApp
-                                        @endif
-                                    @else
-                                        editado localmente
-                                    @endif
-                                    @if ($message->editor)
-                                        por {{ $message->editor->name }}
-                                    @endif
-                                @endif
-                            </p>
-
-                            @if (\Illuminate\Support\Facades\Gate::check('update', $message) || \Illuminate\Support\Facades\Gate::check('delete', $message))
-                                <div class="mt-2 flex flex-wrap items-center gap-2 border-t border-current/10 pt-2 text-xs">
-                                    @can('update', $message)
-                                        <button type="button" @click="editing = true"
-                                                class="rounded px-2 py-1 font-medium text-indigo-700 hover:bg-white/60">
-                                            Editar
-                                        </button>
-                                    @endcan
-
-                                    @can('retry', $message)
-                                        <form method="POST" action="{{ route('web.whatsapp.messages.retry', [$contact, $message]) }}">
-                                            @csrf
-                                            <button type="submit"
-                                                    class="rounded px-2 py-1 font-medium text-emerald-700 hover:bg-white/60">
-                                                Reenviar
-                                            </button>
-                                        </form>
-                                    @endcan
-
-                                    @can('delete', $message)
-                                        <x-delete-button
-                                            :action="route('web.whatsapp.messages.destroy', [$contact, $message])"
-                                            :form-id="'delete-message-'.$contact->id.'-'.$message->id"
-                                            message="Apagar esta mensagem da conversa e do WhatsApp? Ela continuará registrada no histórico de auditoria."
-                                            label="Apagar"
-                                            class="rounded px-2 py-1 font-medium text-red-700 hover:bg-white/60"
-                                        />
-                                    @endcan
-                                </div>
-                            @endif
-                        </div>
-                    </div>
+                    @include('whatsapp._message', ['message' => $message, 'contact' => $contact])
                 @empty
-                    <p class="rounded-lg bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">
+                    <p class="rounded-lg bg-slate-50 px-4 py-6 text-center text-sm text-slate-500" data-empty-placeholder>
                         Nenhuma mensagem trocada com este contato ainda.
                     </p>
                 @endforelse
@@ -172,13 +72,115 @@
             </p>
         @endcan
 
+        <div data-new-messages-indicator class="hidden shrink-0 text-center">
+            <button type="button" data-scroll-bottom class="rounded-full bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow hover:bg-indigo-500">
+                Novas mensagens ↓
+            </button>
+        </div>
+
         <script>
             (() => {
-                const scroller = document.querySelector('[data-chat-scroll]');
+                const root = document.querySelector('[data-conversation]');
+                const scroller = root?.querySelector('[data-chat-scroll]');
+                const container = root?.querySelector('[data-messages-container]');
+                const indicator = root?.querySelector('[data-new-messages-indicator]');
+                const scrollBtn = root?.querySelector('[data-scroll-bottom]');
+                if (!root || !scroller || !container) return;
 
-                if (scroller) {
-                    scroller.scrollTop = scroller.scrollHeight;
-                }
+                let lastId = parseInt(root.dataset.lastId || '0', 10) || 0;
+                let since = new Date().toISOString();
+                let polling = false;
+                let timer = null;
+
+                const nearBottom = () => (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight) < 120;
+                const scrollToBottom = () => { scroller.scrollTop = scroller.scrollHeight; indicator?.classList.add('hidden'); };
+                scrollToBottom();
+                scrollBtn?.addEventListener('click', scrollToBottom);
+                scroller.addEventListener('scroll', () => { if (nearBottom()) indicator?.classList.add('hidden'); });
+
+                const upsertMessage = (msg) => {
+                    if (!msg?.id) return;
+                    const existing = container.querySelector('[data-message-id="' + msg.id + '"]');
+                    if (msg.deleted) {
+                        if (existing) existing.remove();
+                        return;
+                    }
+                    if (!msg.html) return;
+                    if (existing) {
+                        // Don't disrupt inline editing.
+                        if (existing.__x?.$data?.editing) return;
+                        const tpl = document.createElement('template');
+                        tpl.innerHTML = msg.html.trim();
+                        const fresh = tpl.content.firstElementChild;
+                        if (!fresh) return;
+                        existing.replaceWith(fresh);
+                        if (window.Alpine?.initTree) window.Alpine.initTree(fresh);
+                        return;
+                    }
+                    const empty = container.querySelector('[data-empty-placeholder]');
+                    if (empty) empty.remove();
+                    const tpl = document.createElement('template');
+                    tpl.innerHTML = msg.html.trim();
+                    const fresh = tpl.content.firstElementChild;
+                    if (!fresh) return;
+                    container.appendChild(fresh);
+                    if (window.Alpine?.initTree) window.Alpine.initTree(fresh);
+                    lastId = Math.max(lastId, parseInt(msg.id, 10) || 0);
+                };
+
+                const poll = async () => {
+                    if (polling || document.visibilityState !== 'visible') return;
+                    // Only poll on first page where new messages appear.
+                    if (root.dataset.onFirstPage !== '1') return;
+                    polling = true;
+                    try {
+                        const url = new URL(root.dataset.updatesUrl, window.location.origin);
+                        url.searchParams.set('after_id', String(lastId));
+                        url.searchParams.set('since', since);
+                        const instanceId = root.dataset.instanceId || '';
+                        if (instanceId) url.searchParams.set('instance_id', instanceId);
+                        const res = await fetch(url.toString(), {
+                            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                            credentials: 'same-origin',
+                        });
+                        if (res.status === 401 || res.status === 419) { window.location.reload(); return; }
+                        if (!res.ok) return;
+                        const data = await res.json();
+                        if (data.server_time) since = data.server_time;
+                        const stick = nearBottom();
+                        const messages = Array.isArray(data.messages) ? data.messages : [];
+                        let added = 0;
+                        for (const msg of messages) {
+                            const existed = !!container.querySelector('[data-message-id="' + msg.id + '"]');
+                            upsertMessage(msg);
+                            if (!existed && !msg.deleted) added++;
+                        }
+                        if (typeof data.latest_id === 'number') lastId = Math.max(lastId, data.latest_id);
+                        if (added > 0) {
+                            if (stick) scrollToBottom();
+                            else indicator?.classList.remove('hidden');
+                        } else if (stick) {
+                            // status edits may change height slightly
+                            scrollToBottom();
+                        }
+                    } catch (_) {
+                        // ignore transient errors
+                    } finally {
+                        polling = false;
+                    }
+                };
+
+                const start = () => { if (!timer) timer = setInterval(poll, 4000); };
+                const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
+
+                document.addEventListener('visibilitychange', () => {
+                    if (document.visibilityState === 'visible') { poll(); start(); }
+                    else stop();
+                });
+                window.addEventListener('focus', () => { if (document.visibilityState === 'visible') poll(); });
+
+                start();
+                setTimeout(poll, 1500);
             })();
         </script>
     </div>

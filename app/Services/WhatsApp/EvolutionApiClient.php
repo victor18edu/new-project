@@ -114,6 +114,7 @@ class EvolutionApiClient
 
         return Http::baseUrl((string) $url)
             ->withHeaders(['apikey' => (string) $apiKey])
+            ->withOptions(['verify' => config('services.evolution.verify', true)])
             ->connectTimeout(3)
             ->timeout(self::TIMEOUT);
     }
