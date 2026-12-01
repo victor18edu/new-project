@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 #[Fillable([
     'contact_id',
+    'whatsapp_instance_id',
     'user_id',
     'direction',
     'status',
@@ -67,6 +68,11 @@ class WhatsAppMessage extends Model
     public function contact(): BelongsTo
     {
         return $this->belongsTo(Contact::class, 'contact_id');
+    }
+
+    public function instance(): BelongsTo
+    {
+        return $this->belongsTo(WhatsAppInstance::class, 'whatsapp_instance_id');
     }
 
     public function sender(): BelongsTo

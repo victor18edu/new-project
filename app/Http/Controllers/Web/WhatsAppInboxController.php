@@ -9,6 +9,7 @@ use App\Http\Requests\V1\SendWhatsAppMessageRequest;
 use App\Models\Contact;
 use App\Models\CustomerCategory;
 use App\Models\User;
+use App\Models\WhatsAppInstance;
 use App\Models\WhatsAppMessage;
 use App\Support\OperatorRole;
 use Illuminate\Database\Eloquent\Builder;
@@ -42,20 +43,27 @@ class WhatsAppInboxController extends Controller
         Gate::authorize('sendMessage', $contact);
 
         $this->scopedContacts()->findOrFail($contact->getKey());
-        $action->handle($contact, $request->validated()['body'], $request->user());
+        $instanceId = $request->validated('whatsapp_instance_id');
+        $instance = $instanceId ? WhatsAppInstance::query()->whereKey($instanceId)->where('is_active', true)->first() : null;
+        $action->handle($contact, $request->validated()['body'], $request->user(), $instance);
 
         return redirect()->route('web.whatsapp.inbox.contact', $contact)
             ->with('status', 'Mensagem enfileirada para envio.');
     }
 
-    public function assume(Contact $contact, StartWhatsAppAttendance $action): RedirectResponse
+    public function assume(Request $request, Contact $contact, StartWhatsAppAttendance $action): RedirectResponse
     {
         Gate::authorize('viewInbox', Contact::class);
 
         $selected = $this->scopedContacts()->findOrFail($contact->getKey());
         Gate::authorize('assign', $selected);
 
-        $action->handle($selected, auth()->user());
+        $instanceId = $request->input('whatsapp_instance_id', $request->query('instance_id'));
+        $instance = filled($instanceId)
+            ? WhatsAppInstance::query()->whereKey($instanceId)->where('is_active', true)->first()
+            : null;
+
+        $action->handle($selected, $request->user(), $request->user(), $instance);
 
         return redirect()->route('web.whatsapp.inbox.contact', $selected)
             ->with('status', 'Atendimento assumido com sucesso.');
@@ -68,8 +76,9 @@ class WhatsAppInboxController extends Controller
         $search = trim((string) $request->query('q', ''));
         $operatorId = (string) $request->query('operator_id', '');
         $categoryId = (string) $request->query('customer_category_id', '');
+        $instanceId = (string) $request->query('instance_id', '');
 
-        $contacts = $this->scopedContacts($operatorId, $categoryId)
+        $contacts = $this->scopedContacts($operatorId, $categoryId, $instanceId)
             ->when($search !== '', function (Builder $query) use ($search): void {
                 $query->where(function (Builder $query) use ($search): void {
                     $query->where('contacts.name', 'like', "%{$search}%")
@@ -85,7 +94,8 @@ class WhatsAppInboxController extends Controller
             ->withQueryString();
 
         $messages = $selected?->whatsappMessages()
-            ->with(['sender:id,name', 'editor:id,name'])
+            ->with(['sender:id,name', 'editor:id,name', 'instance:id,name,label'])
+            ->when($instanceId !== '', fn (Builder $query) => $query->where('whatsapp_instance_id', $instanceId))
             ->latest('created_at')
             ->latest('id')
             ->paginate(20)
@@ -97,6 +107,12 @@ class WhatsAppInboxController extends Controller
             $messages->setCollection($messages->getCollection()->reverse()->values());
         }
 
+        $instances = WhatsAppInstance::query()->where('is_active', true)->orderBy('label')->get(['id', 'name', 'label']);
+        $defaultInstanceId = $selected?->whatsappMessages()
+            ->whereNotNull('whatsapp_instance_id')
+            ->latest('id')
+            ->value('whatsapp_instance_id');
+
         return view('whatsapp.inbox', [
             'contacts' => $contacts,
             'selected' => $selected,
@@ -104,6 +120,9 @@ class WhatsAppInboxController extends Controller
             'search' => $search,
             'operatorId' => $operatorId,
             'categoryId' => $categoryId,
+            'instanceId' => $instanceId,
+            'instances' => $instances,
+            'defaultInstanceId' => $defaultInstanceId ?: ($instances->first()?->id),
             'operators' => User::query()
                 ->whereIn('role', array_keys(OperatorRole::labels()))
                 ->orderBy('name')
@@ -122,7 +141,7 @@ class WhatsAppInboxController extends Controller
         ]);
     }
 
-    private function scopedContacts(string $operatorId = '', string $categoryId = ''): Builder
+    private function scopedContacts(string $operatorId = '', string $categoryId = '', string $instanceId = ''): Builder
     {
         // SoftDeletes excludes deleted messages automatically. The subquery is
         // deliberately unaliased so the global scope keeps working.
@@ -147,7 +166,8 @@ class WhatsAppInboxController extends Controller
             ->whereNotNull('contacts.whatsapp')
             ->with(['company:id,trade_name', 'customerCategory:id,name', 'assignedUser:id,name'])
             ->when($operatorId !== '', fn (Builder $query) => $query->where('contacts.assigned_user_id', $operatorId))
-            ->when($categoryId !== '', fn (Builder $query) => $query->where('contacts.customer_category_id', $categoryId));
+            ->when($categoryId !== '', fn (Builder $query) => $query->where('contacts.customer_category_id', $categoryId))
+            ->when($instanceId !== '', fn (Builder $query) => $query->whereHas('whatsappMessages', fn (Builder $q) => $q->where('whatsapp_instance_id', $instanceId)));
 
         $user = auth()->user();
 

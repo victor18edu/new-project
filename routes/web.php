@@ -26,8 +26,10 @@ Route::middleware([
         ->name('web.whatsapp.connection');
     Route::post('whatsapp/conexao', [WhatsAppConnectionController::class, 'store'])
         ->name('web.whatsapp.connection.store');
-    Route::get('whatsapp/conexao/qr', [WhatsAppConnectionController::class, 'qr'])
+    Route::get('whatsapp/conexao/qr/{instance?}', [WhatsAppConnectionController::class, 'qr'])
         ->name('web.whatsapp.connection.qr');
+    Route::post('whatsapp/conexao/{instance}/configure', [WhatsAppConnectionController::class, 'configure'])
+        ->name('web.whatsapp.connection.configure');
 
     Route::get('whatsapp', [WhatsAppInboxController::class, 'index'])
         ->name('web.whatsapp.inbox');

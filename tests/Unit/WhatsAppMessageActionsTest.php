@@ -73,7 +73,7 @@ class WhatsAppMessageActionsTest extends TestCase
         $gateway = Mockery::mock(WhatsAppGateway::class);
         $gateway->shouldReceive('updateMessage')
             ->once()
-            ->with('BAE123', '5511999999999@s.whatsapp.net', '5511999999999', 'Texto novo');
+            ->with('crm', 'BAE123', '5511999999999@s.whatsapp.net', '5511999999999', 'Texto novo');
 
         $edited = (new EditWhatsAppMessage($gateway))->handle($message, 'Texto novo', $editor);
 
@@ -99,7 +99,7 @@ class WhatsAppMessageActionsTest extends TestCase
         $gateway = Mockery::mock(WhatsAppGateway::class);
         $gateway->shouldReceive('updateMessage')
             ->once()
-            ->with('BAE123', '5511999999999@s.whatsapp.net', '5511999999999', 'Texto novo')
+            ->with('crm', 'BAE123', '5511999999999@s.whatsapp.net', '5511999999999', 'Texto novo')
             ->andThrow(new RuntimeException('Evolution recusou a edição.'));
 
         try {
@@ -178,7 +178,7 @@ class WhatsAppMessageActionsTest extends TestCase
         $gateway = Mockery::mock(WhatsAppGateway::class);
         $gateway->shouldReceive('deleteForEveryone')
             ->once()
-            ->with('BAE123', '5511999999999@s.whatsapp.net', true);
+            ->with('crm', 'BAE123', '5511999999999@s.whatsapp.net', true);
 
         $status = (new DeleteWhatsAppMessage($gateway))->handle($message, User::factory()->create());
 
@@ -196,7 +196,7 @@ class WhatsAppMessageActionsTest extends TestCase
         $gateway = Mockery::mock(WhatsAppGateway::class);
         $gateway->shouldReceive('deleteForEveryone')
             ->once()
-            ->with('BAE123', '5511999999999@s.whatsapp.net', true)
+            ->with('crm', 'BAE123', '5511999999999@s.whatsapp.net', true)
             ->andThrow(new RuntimeException('Evolution indisponível.'));
 
         $status = (new DeleteWhatsAppMessage($gateway))->handle($message, User::factory()->create());

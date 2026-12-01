@@ -23,6 +23,7 @@ class SendWhatsAppMessageRequest extends FormRequest
     {
         return [
             'body' => ['required', 'string', 'max:4096'],
+            'whatsapp_instance_id' => ['nullable', 'integer', 'exists:whatsapp_instances,id,is_active,1'],
         ];
     }
 

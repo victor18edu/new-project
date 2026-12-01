@@ -31,7 +31,7 @@ class EvolutionApiClientTest extends TestCase
             ]),
         ]);
 
-        $this->assertSame('open', (new EvolutionApiClient)->instanceState());
+        $this->assertSame('open', (new EvolutionApiClient)->instanceState('crm'));
 
         Http::assertSent(fn (Request $request): bool => $request->url() === 'http://evolution.test/instance/connectionState/crm'
             && $request->method() === 'GET'
@@ -44,7 +44,7 @@ class EvolutionApiClientTest extends TestCase
             'evolution.test/instance/connectionState/crm' => Http::response([], 404),
         ]);
 
-        $this->assertNull((new EvolutionApiClient)->instanceState());
+        $this->assertNull((new EvolutionApiClient)->instanceState('crm'));
     }
 
     public function test_instance_state_returns_null_when_state_is_missing(): void
@@ -53,7 +53,7 @@ class EvolutionApiClientTest extends TestCase
             'evolution.test/instance/connectionState/crm' => Http::response(['instance' => []]),
         ]);
 
-        $this->assertNull((new EvolutionApiClient)->instanceState());
+        $this->assertNull((new EvolutionApiClient)->instanceState('crm'));
     }
 
     public function test_create_instance_posts_expected_payload(): void
@@ -62,7 +62,7 @@ class EvolutionApiClientTest extends TestCase
             'evolution.test/instance/create' => Http::response([], 201),
         ]);
 
-        (new EvolutionApiClient)->createInstance();
+        (new EvolutionApiClient)->createInstance('crm');
 
         Http::assertSent(fn (Request $request): bool => $request->url() === 'http://evolution.test/instance/create'
             && $request->method() === 'POST'
@@ -79,7 +79,7 @@ class EvolutionApiClientTest extends TestCase
             ]),
         ]);
 
-        $this->assertSame('data:image/png;base64,QRCODE', (new EvolutionApiClient)->qrCode());
+        $this->assertSame('data:image/png;base64,QRCODE', (new EvolutionApiClient)->qrCode('crm'));
     }
 
     public function test_qr_code_rejects_invalid_payload(): void
@@ -88,7 +88,7 @@ class EvolutionApiClientTest extends TestCase
             'evolution.test/instance/connect/crm' => Http::response(['base64' => 'not-a-qr']),
         ]);
 
-        $this->assertNull((new EvolutionApiClient)->qrCode());
+        $this->assertNull((new EvolutionApiClient)->qrCode('crm'));
     }
 
     public function test_configure_webhook_posts_token_and_expected_events(): void
@@ -97,7 +97,7 @@ class EvolutionApiClientTest extends TestCase
             'evolution.test/webhook/set/crm' => Http::response([]),
         ]);
 
-        (new EvolutionApiClient)->configureWebhook();
+        (new EvolutionApiClient)->configureWebhook('crm');
 
         Http::assertSent(fn (Request $request): bool => $request->url() === 'http://evolution.test/webhook/set/crm'
             && $request->method() === 'POST'
@@ -120,7 +120,7 @@ class EvolutionApiClientTest extends TestCase
             ]),
         ]);
 
-        $id = (new EvolutionApiClient)->sendText('+5511999999999', 'Olá');
+        $id = (new EvolutionApiClient)->sendText('crm', '+5511999999999', 'Olá');
 
         $this->assertSame('BAE123', $id);
 
@@ -138,7 +138,7 @@ class EvolutionApiClientTest extends TestCase
 
         $this->expectException(RuntimeException::class);
 
-        (new EvolutionApiClient)->sendText('5511999999999', 'Olá');
+        (new EvolutionApiClient)->sendText('crm', '5511999999999', 'Olá');
     }
 
     public function test_update_message_posts_the_message_key_and_new_text_to_evolution(): void
@@ -148,6 +148,7 @@ class EvolutionApiClientTest extends TestCase
         ]);
 
         (new EvolutionApiClient)->updateMessage(
+            'crm',
             'BAE123',
             '5511999999999@s.whatsapp.net',
             '5511999999999',
@@ -170,7 +171,7 @@ class EvolutionApiClientTest extends TestCase
             'evolution.test/chat/deleteMessageForEveryone/crm' => Http::response([], 200),
         ]);
 
-        (new EvolutionApiClient)->deleteForEveryone('BAE123', '5511999999999@s.whatsapp.net', true);
+        (new EvolutionApiClient)->deleteForEveryone('crm', 'BAE123', '5511999999999@s.whatsapp.net', true);
 
         Http::assertSent(fn (Request $request): bool => $request->url() === 'http://evolution.test/chat/deleteMessageForEveryone/crm'
             && $request->method() === 'DELETE'
@@ -187,6 +188,6 @@ class EvolutionApiClientTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Evolution API não está configurada.');
 
-        (new EvolutionApiClient)->instanceState();
+        (new EvolutionApiClient)->instanceState('crm');
     }
 }

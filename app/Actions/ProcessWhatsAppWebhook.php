@@ -6,6 +6,7 @@ use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Segment;
 use App\Models\User;
+use App\Models\WhatsAppInstance;
 use App\Models\WhatsAppMessage;
 use App\Support\WhatsAppPhone;
 use Carbon\Carbon;
@@ -38,8 +39,21 @@ final class ProcessWhatsAppWebhook
         'stickerMessage' => '[Figurinha]',
     ];
 
+    private ?int $instanceId = null;
+
     public function handle(array $payload): void
     {
+        $this->instanceId = $this->resolveInstanceId($payload);
+
+        if ($this->instanceId === null) {
+            Log::warning('Webhook WhatsApp ignorado: instância desconhecida.', [
+                'instance' => $payload['instance'] ?? null,
+                'event' => $payload['event'] ?? null,
+            ]);
+
+            return;
+        }
+
         $event = $payload['event'] ?? null;
         $event = is_string($event) ? str_replace('_', '.', strtolower($event)) : null;
         $data = data_get($payload, 'data', []);
@@ -271,7 +285,10 @@ final class ProcessWhatsAppWebhook
 
     private function applyEditedBody(string $providerMessageId, string $body): void
     {
-        $message = WhatsAppMessage::where('provider_message_id', $providerMessageId)->first();
+        $message = WhatsAppMessage::query()
+            ->when($this->instanceId !== null, fn ($query) => $query->where(fn ($q) => $q->where('whatsapp_instance_id', $this->instanceId)->orWhereNull('whatsapp_instance_id')))
+            ->where('provider_message_id', $providerMessageId)
+            ->first();
 
         if (! $message || $message->trashed() || $message->body === $body) {
             return;
@@ -310,6 +327,7 @@ final class ProcessWhatsAppWebhook
         }
 
         $message = WhatsAppMessage::withTrashed()
+            ->when($this->instanceId !== null, fn ($query) => $query->where(fn ($q) => $q->where('whatsapp_instance_id', $this->instanceId)->orWhereNull('whatsapp_instance_id')))
             ->where('provider_message_id', $providerMessageId)
             ->first();
 
@@ -348,6 +366,7 @@ final class ProcessWhatsAppWebhook
         }
 
         $message = WhatsAppMessage::withTrashed()
+            ->when($this->instanceId !== null, fn ($query) => $query->where(fn ($q) => $q->where('whatsapp_instance_id', $this->instanceId)->orWhereNull('whatsapp_instance_id')))
             ->where('provider_message_id', $providerMessageId)
             ->first();
 
@@ -400,7 +419,10 @@ final class ProcessWhatsAppWebhook
         DB::transaction(function () use ($providerMessageId, $normalized, $message, $content, $from): void {
             // A deleted message stays deleted; do not recreate it from a
             // retried webhook delivery.
-            if (WhatsAppMessage::withTrashed()->where('provider_message_id', $providerMessageId)->exists()) {
+            if (WhatsAppMessage::withTrashed()
+                ->when($this->instanceId !== null, fn ($query) => $query->where(fn ($q) => $q->where('whatsapp_instance_id', $this->instanceId)->orWhereNull('whatsapp_instance_id')))
+                ->where('provider_message_id', $providerMessageId)
+                ->exists()) {
                 return;
             }
 
@@ -409,6 +431,7 @@ final class ProcessWhatsAppWebhook
             WhatsAppMessage::create([
                 'provider_message_id' => $providerMessageId,
                 'contact_id' => $contact->id,
+                'whatsapp_instance_id' => $this->instanceId,
                 'direction' => WhatsAppMessage::DIRECTION_INBOUND,
                 'status' => WhatsAppMessage::STATUS_RECEIVED,
                 'body' => $content['body'],
@@ -445,7 +468,10 @@ final class ProcessWhatsAppWebhook
         }
 
         DB::transaction(function () use ($providerMessageId, $normalized, $message, $content, $to): void {
-            if (WhatsAppMessage::withTrashed()->where('provider_message_id', $providerMessageId)->exists()) {
+            if (WhatsAppMessage::withTrashed()
+                ->when($this->instanceId !== null, fn ($query) => $query->where(fn ($q) => $q->where('whatsapp_instance_id', $this->instanceId)->orWhereNull('whatsapp_instance_id')))
+                ->where('provider_message_id', $providerMessageId)
+                ->exists()) {
                 return;
             }
 
@@ -455,6 +481,7 @@ final class ProcessWhatsAppWebhook
             WhatsAppMessage::create([
                 'provider_message_id' => $providerMessageId,
                 'contact_id' => $contact->id,
+                'whatsapp_instance_id' => $this->instanceId,
                 'user_id' => null,
                 'direction' => WhatsAppMessage::DIRECTION_OUTBOUND,
                 'status' => WhatsAppMessage::STATUS_SENT,
@@ -600,5 +627,25 @@ final class ProcessWhatsAppWebhook
         }
 
         return Carbon::createFromTimestamp((int) $timestamp);
+    }
+
+    private function resolveInstanceId(array $payload): ?int
+    {
+        $name = $payload['instance'] ?? null;
+
+        if (is_string($name) && $name !== '') {
+            $id = WhatsAppInstance::query()->where('name', $name)->value('id');
+
+            return $id === null ? null : (int) $id;
+        }
+
+        $default = (string) config('services.evolution.instance', 'crm');
+        $id = WhatsAppInstance::query()
+            ->where('is_active', true)
+            ->when($default !== '', fn ($query) => $query->orderByRaw('name = ? desc', [$default]))
+            ->orderBy('id')
+            ->value('id');
+
+        return $id === null ? null : (int) $id;
     }
 }

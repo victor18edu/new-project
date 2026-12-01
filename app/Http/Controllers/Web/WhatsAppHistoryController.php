@@ -8,6 +8,7 @@ use App\Models\Contact;
 use App\Models\CustomerCategory;
 use App\Models\User;
 use App\Models\WhatsAppAttendance;
+use App\Models\WhatsAppInstance;
 use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppMessageRevision;
 use App\Support\OperatorRole;
@@ -27,11 +28,12 @@ class WhatsAppHistoryController extends Controller
         $operatorId = (string) $request->query('operator_id', '');
         $status = (string) $request->query('status', '');
         $categoryId = (string) $request->query('customer_category_id', '');
+        $instanceId = (string) $request->query('instance_id', '');
         $from = (string) $request->query('from', '');
         $to = (string) $request->query('to', '');
 
         $query = WhatsAppAttendance::query()
-            ->with(['contact.company:id,trade_name', 'operator:id,name', 'assignedBy:id,name'])
+            ->with(['contact.company:id,trade_name', 'operator:id,name', 'assignedBy:id,name', 'instance:id,name,label'])
             ->when($search !== '', function (Builder $query) use ($search): void {
                 $query->whereHas('contact', function (Builder $query) use ($search): void {
                     $query->where('name', 'like', "%{$search}%")
@@ -39,6 +41,7 @@ class WhatsAppHistoryController extends Controller
                 });
             })
             ->when($operatorId !== '', fn (Builder $query) => $query->where('operator_id', $operatorId))
+            ->when($instanceId !== '', fn (Builder $query) => $query->where('whatsapp_instance_id', $instanceId))
             ->when(in_array($status, array_keys(WhatsAppAttendance::STATUS_LABELS), true), fn (Builder $query) => $query->where('status', $status))
             ->when($categoryId !== '', function (Builder $query) use ($categoryId): void {
                 $query->whereHas('contact', fn (Builder $query) => $query->where('customer_category_id', $categoryId));
@@ -79,11 +82,13 @@ class WhatsAppHistoryController extends Controller
                 ->where('is_active', true)
                 ->orderBy('name')
                 ->pluck('name', 'id'),
+            'instances' => WhatsAppInstance::query()->where('is_active', true)->orderBy('label')->get(['id', 'label']),
             'filters' => [
                 'q' => $search,
                 'operator_id' => $operatorId,
                 'status' => $status,
                 'customer_category_id' => $categoryId,
+                'instance_id' => $instanceId,
                 'from' => $from,
                 'to' => $to,
             ],

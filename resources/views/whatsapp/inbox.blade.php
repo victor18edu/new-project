@@ -49,11 +49,21 @@
                     </div>
                 </div>
 
+                <div>
+                    <label for="inbox-instance" class="block text-xs font-medium text-slate-600">Número / instância</label>
+                    <select id="inbox-instance" name="instance_id" class="mt-1 block w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                        <option value="">Todos</option>
+                        @foreach ($instances as $instance)
+                            <option value="{{ $instance->id }}" @selected((string) $instance->id === $instanceId)>{{ $instance->label }}</option>
+                        @endforeach
+                    </select>
+                </div>
+
                 <div class="flex items-center justify-between gap-2">
                     <button type="submit" class="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700">
                         Filtrar
                     </button>
-                    @if ($search !== '' || $operatorId !== '' || $categoryId !== '')
+                    @if ($search !== '' || $operatorId !== '' || $categoryId !== '' || $instanceId !== '')
                         <a href="{{ route('web.whatsapp.inbox') }}" class="text-xs font-medium text-slate-500 hover:text-slate-800">Limpar filtros</a>
                     @endif
                 </div>
@@ -146,6 +156,9 @@
                             @unless ($currentAttendance && $currentAttendance->operator_id === auth()->id())
                                 <form method="POST" action="{{ route('web.whatsapp.inbox.assume', $selected) }}">
                                     @csrf
+                                    @if ($defaultInstanceId)
+                                        <input type="hidden" name="whatsapp_instance_id" value="{{ $defaultInstanceId }}">
+                                    @endif
                                     <button type="submit" class="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500">
                                         Assumir atendimento
                                     </button>
@@ -167,6 +180,8 @@
                         'contact' => $selected,
                         'messages' => $messages,
                         'storeRoute' => $storeRoute,
+                        'instances' => $instances,
+                        'defaultInstanceId' => $defaultInstanceId,
                     ])
                 </div>
             @else

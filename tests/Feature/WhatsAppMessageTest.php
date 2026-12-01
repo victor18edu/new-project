@@ -271,6 +271,32 @@ class WhatsAppMessageTest extends TestCase
         ]);
     }
 
+    public function test_can_send_message_via_specific_instance(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+        $user = User::factory()->create();
+        $contact = $this->contactWithWhatsapp();
+        $instance = \App\Models\WhatsAppInstance::create([
+            'name' => 'vendas',
+            'label' => 'Vendas',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/api/v1/contacts/{$contact->id}/whatsapp-messages", [
+                'body' => 'Olá via vendas',
+                'whatsapp_instance_id' => $instance->id,
+            ])
+            ->assertCreated();
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'contact_id' => $contact->id,
+            'body' => 'Olá via vendas',
+            'whatsapp_instance_id' => $instance->id,
+            'status' => WhatsAppMessage::STATUS_QUEUED,
+        ]);
+    }
+
     private function contactWithWhatsapp(array $attributes = []): Contact
     {
         $company = Company::factory()->create();

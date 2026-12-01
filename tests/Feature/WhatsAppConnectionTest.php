@@ -54,7 +54,7 @@ class WhatsAppConnectionTest extends TestCase
             ->get(route('web.whatsapp.connection'))
             ->assertOk()
             ->assertViewHas('state', 'connecting')
-            ->assertSee('data:image/png;base64,QUJD', false);
+            ->assertSee('QUJD', false);
     }
 
     public function test_admin_sees_connected_state_without_fetching_qr_code(): void

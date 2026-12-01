@@ -58,7 +58,13 @@ final class EditWhatsAppMessage
         }
 
         try {
-            $this->gateway->updateMessage($providerMessageId, $remoteJid, $number, $body);
+            $this->gateway->updateMessage(
+                $this->resolveInstanceName($message),
+                $providerMessageId,
+                $remoteJid,
+                $number,
+                $body,
+            );
         } catch (Throwable $exception) {
             $context = [
                 'whatsapp_message_id' => $message->id,
@@ -83,5 +89,20 @@ final class EditWhatsAppMessage
         }
 
         return 'edited';
+    }
+
+    private function resolveInstanceName(WhatsAppMessage $message): string
+    {
+        $message->loadMissing('instance');
+
+        $name = $message->instance?->name;
+
+        if (is_string($name) && $name !== '') {
+            return $name;
+        }
+
+        $fallback = (string) config('services.evolution.instance', 'crm');
+
+        return $fallback !== '' ? $fallback : 'crm';
     }
 }

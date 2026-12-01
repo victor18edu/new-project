@@ -58,6 +58,16 @@
                 </div>
 
                 <div>
+                    <label for="history-instance" class="block text-xs font-medium text-slate-600">Instância</label>
+                    <select id="history-instance" name="instance_id" class="mt-1 block w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                        <option value="">Todas</option>
+                        @foreach ($instances as $instance)
+                            <option value="{{ $instance->id }}" @selected((string) $instance->id === ($filters['instance_id'] ?? ''))>{{ $instance->label }}</option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div>
                     <label for="history-from" class="block text-xs font-medium text-slate-600">De</label>
                     <input id="history-from" type="date" name="from" value="{{ $filters['from'] }}" class="mt-1 block w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
                 </div>
@@ -80,6 +90,7 @@
                     <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                         <tr>
                             <th class="px-4 py-3">Contato</th>
+                            <th class="px-4 py-3">Instância</th>
                             <th class="px-4 py-3">Operador</th>
                             <th class="px-4 py-3">Status</th>
                             <th class="px-4 py-3">Início</th>
@@ -99,6 +110,7 @@
                                         @endif
                                     </p>
                                 </td>
+                                <td class="px-4 py-3 text-slate-600">{{ $attendance->instance?->label ?? $attendance->instance?->name ?? '—' }}</td>
                                 <td class="px-4 py-3 text-slate-700">{{ $attendance->operator?->name ?? '—' }}</td>
                                 <td class="px-4 py-3">
                                     <span @class([
@@ -131,7 +143,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="6" class="px-4 py-10 text-center text-sm text-slate-500">Nenhum atendimento encontrado.</td>
+                                <td colspan="7" class="px-4 py-10 text-center text-sm text-slate-500">Nenhum atendimento encontrado.</td>
                             </tr>
                         @endforelse
                     </tbody>

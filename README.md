@@ -103,9 +103,9 @@ http://localhost:8000/api/documentation
 
 ## 💬 WhatsApp (Evolution API + QR Code)
 
-O CRM usa a **Evolution API** conectada por QR Code, com **uma única instância/número** para todos
-os usuários. O histórico fica vinculado ao contato (`whatsapp_messages`) e aparece na inbox, na tela
-do contato e na API.
+O CRM usa a **Evolution API** conectada por QR Code e suporta **múltiplas instâncias/números**.
+Cada instância é cadastrada em `whatsapp_instances`; mensagens e atendimentos ficam vinculados à
+instância usada. O histórico aparece na inbox, na tela do contato e na API.
 
 ### ⚠️ Aviso de risco
 
@@ -159,15 +159,14 @@ Sem o worker rodando, as mensagens ficam com status **Na fila**:
 docker exec laravel_app php artisan queue:work --tries=1
 ```
 
-### 3. Parear o número (somente admin)
+### 3. Parear números (somente admin)
 
 1. Acesse o painel com um usuário `admin`.
 2. No menu lateral, abra **Conexão WhatsApp** (ou acesse `/whatsapp/conexao`).
-3. Clique em **Criar / configurar instância**. Isso cria a instância única e registra o webhook de
-   `MESSAGES_UPSERT` e `MESSAGES_UPDATE` com o header `X-Evolution-Token`.
-4. Escaneie o QR Code exibido: **WhatsApp no celular → Mais opções → Dispositivos conectados →
-   Adicionar dispositivo**.
-5. A página atualiza o status automaticamente. Quando mostrar **Conectado**, o número está pronto.
+3. Cadastre uma instância (nome exibido/identificador) e clique em **Configurar / gerar QR**.
+   O CRM cria/configura a instância na Evolution e registra o webhook com `X-Evolution-Token`.
+4. Escaneie o QR Code exibido: **WhatsApp no celular → Dispositivos conectados → Conectar**.
+5. A página atualiza o status automaticamente. Repita para conectar outros números.
 
 Usuários `manager` e `sales_rep` recebem `403` nessa tela e no endpoint de QR.
 
@@ -180,8 +179,8 @@ Usuários `manager` e `sales_rep` recebem `403` nessa tela e no endpoint de QR.
   `manager` veem todas as conversas, inclusive contatos sem responsável. Novos contatos criados pelo
   painel recebem automaticamente o usuário logado como responsável.
 - API (Sanctum):
-  - `GET /api/v1/contacts/{contact}/whatsapp-messages`
-  - `POST /api/v1/contacts/{contact}/whatsapp-messages` com `{"body": "..."}`
+  - `GET /api/v1/contacts/{contact}/whatsapp-messages` (suporta `instance_id`)
+  - `POST /api/v1/contacts/{contact}/whatsapp-messages` com `{"body": "...", "whatsapp_instance_id": 1}` (`whatsapp_instance_id` opcional)
 
 Mensagens recebidas são ligadas ao contato pelo número cadastrado em `whatsapp`. Quando o número
 ainda não existe, o webhook cria o contato automaticamente na empresa sistema **WhatsApp (sistema)**

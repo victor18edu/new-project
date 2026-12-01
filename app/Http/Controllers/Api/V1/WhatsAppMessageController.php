@@ -10,18 +10,22 @@ use App\Exceptions\WhatsAppRemoteEditFailed;
 use App\Http\Requests\V1\SendWhatsAppMessageRequest;
 use App\Http\Requests\V1\UpdateWhatsAppMessageRequest;
 use App\Models\Contact;
+use App\Models\WhatsAppInstance;
 use App\Models\WhatsAppMessage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 
 class WhatsAppMessageController extends BaseApiController
 {
-    public function index(Contact $contact)
+    public function index(Request $request, Contact $contact)
     {
         Gate::authorize('view', $contact);
 
+        $instanceId = (string) $request->query('instance_id', '');
+
         $messages = $contact->whatsappMessages()
-            ->with(['sender:id,name', 'editor:id,name'])
+            ->with(['sender:id,name', 'editor:id,name', 'instance:id,name,label'])
+            ->when($instanceId !== '', fn ($query) => $query->where('whatsapp_instance_id', $instanceId))
             ->latest('created_at')
             ->latest('id')
             ->paginate(20);
@@ -33,7 +37,9 @@ class WhatsAppMessageController extends BaseApiController
     {
         Gate::authorize('sendMessage', $contact);
 
-        $message = $action->handle($contact, $request->validated()['body'], $request->user());
+        $instanceId = $request->validated('whatsapp_instance_id');
+        $instance = $instanceId ? WhatsAppInstance::query()->whereKey($instanceId)->where('is_active', true)->first() : null;
+        $message = $action->handle($contact, $request->validated()['body'], $request->user(), $instance);
         $message->refresh();
 
         return $this->successResponse(

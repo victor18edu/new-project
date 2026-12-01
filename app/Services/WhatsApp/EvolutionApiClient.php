@@ -10,9 +10,9 @@ class EvolutionApiClient
 {
     private const TIMEOUT = 15;
 
-    public function instanceState(): ?string
+    public function instanceState(string $instance): ?string
     {
-        $response = $this->request()->get($this->path("instance/connectionState/{$this->instance()}"));
+        $response = $this->request()->get($this->path("instance/connectionState/{$this->instanceName($instance)}"));
 
         if ($response->notFound()) {
             return null;
@@ -23,18 +23,18 @@ class EvolutionApiClient
         return is_string($state) && $state !== '' ? $state : null;
     }
 
-    public function createInstance(): void
+    public function createInstance(string $instance): void
     {
         $this->request()->post($this->path('instance/create'), [
-            'instanceName' => $this->instance(),
+            'instanceName' => $this->instanceName($instance),
             'integration' => 'WHATSAPP-BAILEYS',
             'qrcode' => true,
         ])->throw();
     }
 
-    public function qrCode(): ?string
+    public function qrCode(string $instance): ?string
     {
-        $response = $this->request()->get($this->path("instance/connect/{$this->instance()}"));
+        $response = $this->request()->get($this->path("instance/connect/{$this->instanceName($instance)}"));
 
         if ($response->notFound()) {
             return null;
@@ -49,9 +49,9 @@ class EvolutionApiClient
         return $qr;
     }
 
-    public function configureWebhook(): void
+    public function configureWebhook(string $instance): void
     {
-        $this->request()->post($this->path("webhook/set/{$this->instance()}"), [
+        $this->request()->post($this->path("webhook/set/{$this->instanceName($instance)}"), [
             'webhook' => [
                 'enabled' => true,
                 'url' => config('services.evolution.webhook_url'),
@@ -65,9 +65,9 @@ class EvolutionApiClient
         ])->throw();
     }
 
-    public function sendText(string $to, string $body): string
+    public function sendText(string $instance, string $to, string $body): string
     {
-        $response = $this->request()->post($this->path("message/sendText/{$this->instance()}"), [
+        $response = $this->request()->post($this->path("message/sendText/{$this->instanceName($instance)}"), [
             'number' => ltrim($to, '+'),
             'text' => $body,
         ])->throw();
@@ -81,9 +81,9 @@ class EvolutionApiClient
         return $providerMessageId;
     }
 
-    public function updateMessage(string $id, string $remoteJid, string $number, string $body): void
+    public function updateMessage(string $instance, string $id, string $remoteJid, string $number, string $body): void
     {
-        $this->request()->post($this->path("chat/updateMessage/{$this->instance()}"), [
+        $this->request()->post($this->path("chat/updateMessage/{$this->instanceName($instance)}"), [
             'number' => ltrim($number, '+'),
             'key' => [
                 'remoteJid' => $remoteJid,
@@ -94,9 +94,9 @@ class EvolutionApiClient
         ])->throw();
     }
 
-    public function deleteForEveryone(string $id, string $remoteJid, bool $fromMe): void
+    public function deleteForEveryone(string $instance, string $id, string $remoteJid, bool $fromMe): void
     {
-        $this->request()->delete($this->path("chat/deleteMessageForEveryone/{$this->instance()}"), [
+        $this->request()->delete($this->path("chat/deleteMessageForEveryone/{$this->instanceName($instance)}"), [
             'id' => $id,
             'remoteJid' => $remoteJid,
             'fromMe' => $fromMe,
@@ -108,7 +108,7 @@ class EvolutionApiClient
         $url = config('services.evolution.url');
         $apiKey = config('services.evolution.api_key');
 
-        if (blank($url) || blank($apiKey) || blank($this->instance())) {
+        if (blank($url) || blank($apiKey)) {
             throw new RuntimeException('Evolution API não está configurada.');
         }
 
@@ -123,10 +123,12 @@ class EvolutionApiClient
         return '/'.ltrim($path, '/');
     }
 
-    private function instance(): ?string
+    private function instanceName(string $instance): string
     {
-        $instance = config('services.evolution.instance');
+        if ($instance === '') {
+            throw new RuntimeException('Instância do WhatsApp não informada.');
+        }
 
-        return is_string($instance) && $instance !== '' ? $instance : null;
+        return $instance;
     }
 }

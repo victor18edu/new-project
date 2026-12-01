@@ -7,6 +7,8 @@
         'failed' => 'Falhou',
         'received' => 'Recebida',
     ];
+    $instances = collect($instances ?? []);
+    $defaultInstanceId = $defaultInstanceId ?? $instances->first()?->id;
 @endphp
 
 @if (filled($contact->whatsapp))
@@ -56,6 +58,9 @@
                             <p class="mt-1 text-xs opacity-70">
                                 {{ ($message->sent_at ?? $message->created_at)?->format('d/m/Y H:i') }}
                                 · {{ $statusLabels[$message->status] ?? $message->status }}
+                                @if ($message->instance)
+                                    · {{ $message->instance->label ?: $message->instance->name }}
+                                @endif
                                 @if ($message->status === 'failed' && filled(data_get($message->metadata, 'provider_status')))
                                     · HTTP {{ data_get($message->metadata, 'provider_status') }}
                                 @endif
@@ -127,6 +132,22 @@
         @can('sendMessage', $contact)
             <form method="POST" action="{{ $storeRoute }}" class="shrink-0 border-t border-slate-200 pt-5">
                 @csrf
+
+                @if ($instances->isNotEmpty())
+                    <div class="mb-3">
+                        <label for="whatsapp_instance_id" class="block text-sm font-medium text-slate-700">Enviar por</label>
+                        <select id="whatsapp_instance_id" name="whatsapp_instance_id" class="mt-1 block w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:max-w-xs">
+                            @foreach ($instances as $instance)
+                                <option value="{{ $instance->id }}" @selected((string) old('whatsapp_instance_id', $defaultInstanceId) === (string) $instance->id)>
+                                    {{ $instance->label }}
+                                </option>
+                            @endforeach
+                        </select>
+                        @error('whatsapp_instance_id')
+                            <p class="mt-1 text-sm text-red-600">{{ $message }}</p>
+                        @enderror
+                    </div>
+                @endif
 
                 <div>
                     <label for="body" class="block text-sm font-medium text-slate-700">Mensagem</label>

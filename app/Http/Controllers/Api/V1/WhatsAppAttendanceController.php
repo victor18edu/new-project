@@ -6,6 +6,7 @@ use App\Actions\CloseWhatsAppAttendance;
 use App\Actions\StartWhatsAppAttendance;
 use App\Models\Contact;
 use App\Models\WhatsAppAttendance;
+use App\Models\WhatsAppInstance;
 use App\Support\OperatorRole;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -22,9 +23,10 @@ class WhatsAppAttendanceController extends BaseApiController
         $status = (string) $request->query('status', '');
         $from = (string) $request->query('from', '');
         $to = (string) $request->query('to', '');
+        $instanceId = (string) $request->query('instance_id', '');
 
         $query = WhatsAppAttendance::query()
-            ->with(['contact:id,name,whatsapp', 'operator:id,name', 'assignedBy:id,name'])
+            ->with(['contact:id,name,whatsapp', 'operator:id,name', 'assignedBy:id,name', 'instance:id,name,label'])
             ->when($search !== '', function (Builder $query) use ($search): void {
                 $query->whereHas('contact', function (Builder $query) use ($search): void {
                     $query->where('name', 'like', "%{$search}%")
@@ -32,6 +34,7 @@ class WhatsAppAttendanceController extends BaseApiController
                 });
             })
             ->when($operatorId !== '', fn (Builder $query) => $query->where('operator_id', $operatorId))
+            ->when($instanceId !== '', fn (Builder $query) => $query->where('whatsapp_instance_id', $instanceId))
             ->when(
                 in_array($status, array_keys(WhatsAppAttendance::STATUS_LABELS), true),
                 fn (Builder $query) => $query->where('status', $status)
@@ -58,7 +61,7 @@ class WhatsAppAttendanceController extends BaseApiController
 
         return $this->successResponse(
             message: 'Atendimento encontrado.',
-            data: $attendance->load(['contact', 'operator:id,name', 'assignedBy:id,name'])
+            data: $attendance->load(['contact', 'operator:id,name', 'assignedBy:id,name', 'instance:id,name,label'])
         );
     }
 
@@ -69,11 +72,16 @@ class WhatsAppAttendanceController extends BaseApiController
     ) {
         Gate::authorize('assign', $contact);
 
-        $attendance = $action->handle($contact, $request->user(), $request->user());
+        $instanceId = $request->input('whatsapp_instance_id');
+        $instance = filled($instanceId)
+            ? WhatsAppInstance::query()->whereKey($instanceId)->where('is_active', true)->first()
+            : null;
+
+        $attendance = $action->handle($contact, $request->user(), $request->user(), $instance);
 
         return $this->successResponse(
             message: 'Atendimento assumido com sucesso.',
-            data: $attendance,
+            data: $attendance->load('instance:id,name,label'),
             status: 201
         );
     }

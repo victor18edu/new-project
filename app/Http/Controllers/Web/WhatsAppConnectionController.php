@@ -3,12 +3,15 @@
 namespace App\Http\Controllers\Web;
 
 use App\Http\Controllers\Controller;
+use App\Models\WhatsAppInstance;
 use App\Services\WhatsApp\EvolutionApiClient;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Throwable;
 
@@ -20,64 +23,186 @@ class WhatsAppConnectionController extends Controller
     {
         Gate::authorize('manage-whatsapp-connection');
 
-        return view('whatsapp.connection', $this->connectionData());
+        $instances = WhatsAppInstance::query()->orderBy('id')->get();
+        $mapped = $instances->map(fn (WhatsAppInstance $instance): array => $this->connectionData($instance))->values();
+        $default = $mapped->first();
+
+        return view('whatsapp.connection', [
+            'instances' => $mapped->all(),
+            // Legacy view vars kept for backward compatibility.
+            'state' => $default['state'] ?? 'not_found',
+            'qr' => $default['qr'] ?? null,
+            'instance' => $default['name'] ?? $this->defaultInstanceName(),
+        ]);
     }
 
-    public function store(): RedirectResponse
+    public function store(Request $request): RedirectResponse
     {
         Gate::authorize('manage-whatsapp-connection');
 
-        try {
-            if ($this->client->instanceState() === null) {
-                $this->client->createInstance();
+        // Legacy: POST without label configures the default instance.
+        if (! $request->filled('label') && ! $request->filled('name')) {
+            $instance = $this->resolveOrCreateDefaultInstance();
+
+            try {
+                $this->ensureConfigured($instance);
+            } catch (Throwable $exception) {
+                $this->logFailure('Falha ao configurar a conexão do WhatsApp.', $exception, $instance);
+
+                return redirect()->route('web.whatsapp.connection')
+                    ->with('error', 'Não foi possível configurar a conexão. Verifique os logs e tente novamente.');
             }
 
-            $this->client->configureWebhook();
+            return redirect()->route('web.whatsapp.connection')
+                ->with('status', 'Instância e webhook configurados. Escaneie o QR Code se necessário.');
+        }
+
+        $validated = $request->validate([
+            'label' => ['required', 'string', 'max:150'],
+            'name' => ['nullable', 'string', 'max:191', 'regex:/^[a-z0-9][a-z0-9_-]*$/', 'unique:whatsapp_instances,name'],
+        ], [
+            'label.required' => 'Informe um nome para a instância.',
+            'name.regex' => 'O identificador deve usar apenas letras minúsculas, números, hífen ou underscore.',
+            'name.unique' => 'Já existe uma instância com esse identificador.',
+        ]);
+
+        $name = $validated['name'] ?? Str::slug($validated['label'], '-');
+        $name = $name !== '' ? $name : 'whatsapp-'.Str::lower(Str::random(6));
+
+        if (WhatsAppInstance::query()->where('name', $name)->exists()) {
+            return back()->withInput()->with('error', 'Já existe uma instância com esse identificador.');
+        }
+
+        $instance = WhatsAppInstance::create([
+            'name' => $name,
+            'label' => $validated['label'],
+            'is_active' => true,
+        ]);
+
+        try {
+            $this->ensureConfigured($instance);
         } catch (Throwable $exception) {
-            $this->logFailure('Falha ao configurar a conexão do WhatsApp.', $exception);
+            $this->logFailure('Falha ao configurar a conexão do WhatsApp.', $exception, $instance);
 
             return redirect()->route('web.whatsapp.connection')
-                ->with('error', 'Não foi possível configurar a conexão. Verifique os logs e tente novamente.');
+                ->with('error', 'Instância criada, mas não foi possível configurar na Evolution. Verifique os logs e tente novamente.');
         }
 
         return redirect()->route('web.whatsapp.connection')
-            ->with('status', 'Instância e webhook configurados. Escaneie o QR Code se necessário.');
+            ->with('status', 'Instância criada e configurada. Escaneie o QR Code se necessário.');
     }
 
-    public function qr(): JsonResponse
+    public function configure(WhatsAppInstance $instance): RedirectResponse
     {
         Gate::authorize('manage-whatsapp-connection');
 
-        return response()->json($this->connectionData());
+        try {
+            $this->ensureConfigured($instance);
+        } catch (Throwable $exception) {
+            $this->logFailure('Falha ao configurar a conexão do WhatsApp.', $exception, $instance);
+
+            return redirect()->route('web.whatsapp.connection')
+                ->with('error', 'Não foi possível configurar a instância. Verifique os logs e tente novamente.');
+        }
+
+        return redirect()->route('web.whatsapp.connection')
+            ->with('status', 'Instância configurada. Escaneie o QR Code se necessário.');
+    }
+
+    public function qr(?WhatsAppInstance $instance = null): JsonResponse
+    {
+        Gate::authorize('manage-whatsapp-connection');
+
+        if ($instance === null) {
+            $instance = WhatsAppInstance::query()->where('is_active', true)->orderBy('id')->first()
+                ?? $this->resolveOrCreateDefaultInstance();
+        }
+
+        return response()->json($this->connectionData($instance));
     }
 
     /**
-     * @return array{state: string, qr: string|null, instance: mixed}
+     * @return array{id: int, name: string, label: string, phone_number: string|null, is_active: bool, state: string, qr: string|null}
      */
-    private function connectionData(): array
+    private function connectionData(WhatsAppInstance $instance): array
     {
         try {
-            $state = $this->client->instanceState();
+            $state = $this->client->instanceState($instance->name);
+            $state ??= 'not_found';
+            $qr = $state === 'open' ? null : $this->client->qrCode($instance->name);
+
+            if ($instance->status !== $state) {
+                $instance->forceFill(['status' => $state])->save();
+            }
 
             return [
-                'state' => $state ?? 'not_found',
-                'qr' => $state === 'open' ? null : $this->client->qrCode(),
-                'instance' => config('services.evolution.instance'),
+                'id' => $instance->id,
+                'name' => $instance->name,
+                'label' => $instance->label,
+                'phone_number' => $instance->phone_number,
+                'is_active' => $instance->is_active,
+                'state' => $state,
+                'qr' => $qr,
             ];
         } catch (Throwable $exception) {
-            $this->logFailure('Falha ao consultar o status do WhatsApp.', $exception);
+            $this->logFailure('Falha ao consultar o status do WhatsApp.', $exception, $instance);
 
             return [
+                'id' => $instance->id,
+                'name' => $instance->name,
+                'label' => $instance->label,
+                'phone_number' => $instance->phone_number,
+                'is_active' => $instance->is_active,
                 'state' => 'error',
                 'qr' => null,
-                'instance' => config('services.evolution.instance'),
             ];
         }
     }
 
-    private function logFailure(string $message, Throwable $exception): void
+    private function ensureConfigured(WhatsAppInstance $instance): void
+    {
+        if ($this->client->instanceState($instance->name) === null) {
+            $this->client->createInstance($instance->name);
+        }
+
+        $this->client->configureWebhook($instance->name);
+    }
+
+    private function resolveOrCreateDefaultInstance(): WhatsAppInstance
+    {
+        $name = $this->defaultInstanceName();
+
+        return WhatsAppInstance::query()->firstOrCreate(
+            ['name' => $name],
+            ['label' => $name === 'crm' ? 'WhatsApp principal' : $name, 'is_active' => true],
+        );
+    }
+
+    private function defaultInstanceName(): string
+    {
+        try {
+            $name = WhatsAppInstance::query()->where('is_active', true)->orderBy('id')->value('name');
+
+            if (is_string($name) && $name !== '') {
+                return $name;
+            }
+        } catch (Throwable) {
+            // Ignore DB lookup failures and fall back to config.
+        }
+
+        $fallback = (string) config('services.evolution.instance', 'crm');
+
+        return $fallback !== '' ? $fallback : 'crm';
+    }
+
+    private function logFailure(string $message, Throwable $exception, ?WhatsAppInstance $instance = null): void
     {
         $context = ['exception' => $exception::class];
+
+        if ($instance) {
+            $context['whatsapp_instance_id'] = $instance->id;
+            $context['whatsapp_instance_name'] = $instance->name;
+        }
 
         if ($exception instanceof RequestException) {
             $response = $exception->response;

@@ -40,6 +40,9 @@
                 @can('assign', $contact)
                     <form method="POST" action="{{ route('web.whatsapp.inbox.assume', $contact) }}">
                         @csrf
+                        @if (! empty($defaultInstanceId))
+                            <input type="hidden" name="whatsapp_instance_id" value="{{ $defaultInstanceId }}">
+                        @endif
                         <button type="submit" class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500">
                             Assumir atendimento
                         </button>
@@ -53,6 +56,8 @@
                 'contact' => $contact,
                 'messages' => $messages,
                 'storeRoute' => route('web.contacts.whatsapp.store', $contact),
+                'instances' => $instances ?? collect(),
+                'defaultInstanceId' => $defaultInstanceId ?? null,
             ])
         </div>
     </div>

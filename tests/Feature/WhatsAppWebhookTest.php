@@ -601,11 +601,11 @@ class WhatsAppWebhookTest extends TestCase
      * @param  array<int, array<string, mixed>>  $messages
      * @return array<string, mixed>
      */
-    private function upsert(array $messages): array
+    private function upsert(array $messages, string $instance = 'crm'): array
     {
         $payload = [
             'event' => 'messages.upsert',
-            'instance' => 'crm',
+            'instance' => $instance,
         ];
 
         if (count($messages) === 1) {
@@ -645,6 +645,22 @@ class WhatsAppWebhookTest extends TestCase
             'message' => ['conversation' => 'Mensagem recebida'],
             'messageTimestamp' => '1700000000',
         ], $overrides);
+    }
+
+    public function test_webhook_stores_message_for_named_instance(): void
+    {
+        \App\Models\User::factory()->create(['role' => 'admin']);
+
+        $instance = \App\Models\WhatsAppInstance::create([
+            'name' => 'vendas',
+            'label' => 'Vendas',
+            'is_active' => true,
+        ]);
+
+        $this->postWebhook($this->upsert([$this->inboundMessage()], 'vendas'))->assertOk();
+
+        $message = WhatsAppMessage::where('provider_message_id', 'BAEIN')->firstOrFail();
+        $this->assertSame($instance->id, $message->whatsapp_instance_id);
     }
 
     /**

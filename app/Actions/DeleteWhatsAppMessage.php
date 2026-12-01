@@ -78,7 +78,12 @@ final class DeleteWhatsAppMessage
         }
 
         try {
-            $this->gateway->deleteForEveryone($providerMessageId, $remoteJid, true);
+            $this->gateway->deleteForEveryone(
+                $this->resolveInstanceName($message),
+                $providerMessageId,
+                $remoteJid,
+                true,
+            );
         } catch (Throwable $exception) {
             $context = [
                 'whatsapp_message_id' => $message->id,
@@ -106,5 +111,20 @@ final class DeleteWhatsAppMessage
         }
 
         return ['status' => 'deleted'];
+    }
+
+    private function resolveInstanceName(WhatsAppMessage $message): string
+    {
+        $message->loadMissing('instance');
+
+        $name = $message->instance?->name;
+
+        if (is_string($name) && $name !== '') {
+            return $name;
+        }
+
+        $fallback = (string) config('services.evolution.instance', 'crm');
+
+        return $fallback !== '' ? $fallback : 'crm';
     }
 }

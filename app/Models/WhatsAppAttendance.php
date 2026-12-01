@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 #[Fillable([
     'contact_id',
+    'whatsapp_instance_id',
     'operator_id',
     'assigned_by_id',
     'status',
@@ -46,6 +47,11 @@ class WhatsAppAttendance extends BaseModel
     public function contact(): BelongsTo
     {
         return $this->belongsTo(Contact::class, 'contact_id');
+    }
+
+    public function instance(): BelongsTo
+    {
+        return $this->belongsTo(WhatsAppInstance::class, 'whatsapp_instance_id');
     }
 
     public function operator(): BelongsTo

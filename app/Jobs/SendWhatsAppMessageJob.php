@@ -42,8 +42,10 @@ class SendWhatsAppMessageJob implements ShouldQueue
 
         // The POST is not retried automatically: a lost response could result
         // in the customer receiving the same message twice.
+        $instance = $this->resolveInstanceName($message);
+
         try {
-            $providerMessageId = $gateway->send($to, $message->body);
+            $providerMessageId = $gateway->send($instance, $to, $message->body);
         } catch (Throwable $exception) {
             $context = [
                 'whatsapp_message_id' => $this->messageId,
@@ -68,6 +70,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
 
         DB::transaction(function () use ($message, $providerMessageId): void {
             $echo = WhatsAppMessage::withTrashed()
+                ->when($message->whatsapp_instance_id !== null, fn ($query) => $query->where('whatsapp_instance_id', $message->whatsapp_instance_id))
                 ->where('provider_message_id', $providerMessageId)
                 ->lockForUpdate()
                 ->first();
@@ -122,6 +125,21 @@ class SendWhatsAppMessageJob implements ShouldQueue
             $message->update($attributes);
             $message->refresh();
         });
+    }
+
+    private function resolveInstanceName(WhatsAppMessage $message): string
+    {
+        $message->loadMissing('instance');
+
+        $name = $message->instance?->name;
+
+        if (is_string($name) && $name !== '') {
+            return $name;
+        }
+
+        $fallback = (string) config('services.evolution.instance', 'crm');
+
+        return $fallback !== '' ? $fallback : 'crm';
     }
 
     /**
