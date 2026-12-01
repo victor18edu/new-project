@@ -140,7 +140,7 @@
                         const instanceId = root.dataset.instanceId || '';
                         if (instanceId) url.searchParams.set('instance_id', instanceId);
                         const res = await fetch(url.toString(), {
-                            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-Skip-Loading': '1' },
                             credentials: 'same-origin',
                         });
                         if (res.status === 401 || res.status === 419) { window.location.reload(); return; }

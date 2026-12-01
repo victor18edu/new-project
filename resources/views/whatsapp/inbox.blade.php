@@ -166,7 +166,7 @@
                     url.searchParams.set('customer_category_id', sidebar.dataset.categoryId || '');
                     url.searchParams.set('instance_id', sidebar.dataset.instanceId || '');
                     url.searchParams.set('selected_id', sidebar.dataset.selectedId || '0');
-                    const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' });
+                    const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-Skip-Loading': '1' }, credentials: 'same-origin' });
                     if (res.status === 401 || res.status === 419) { window.location.reload(); return; }
                     if (!res.ok) return;
                     const data = await res.json();
