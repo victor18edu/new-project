@@ -155,16 +155,12 @@
             if (!sidebar) return;
             let polling = false;
             let timer = null;
+            let lastHtml = sidebar.innerHTML;
             const poll = async () => {
                 if (polling || document.visibilityState !== 'visible') return;
                 polling = true;
                 try {
                     const url = new URL(sidebar.dataset.sidebarUrl, window.location.origin);
-                    ['q','operator_id','category_id','instance_id','selected_id'].forEach((k) => {
-                        const v = sidebar.dataset[k.replace(/_([a-z])/g, (_, c) => c.toUpperCase())] ?? sidebar.dataset[k] ?? '';
-                        if (v) url.searchParams.set(k, v);
-                    });
-                    // dataset keys: q, operatorId, categoryId, instanceId, selectedId
                     url.searchParams.set('q', sidebar.dataset.q || '');
                     url.searchParams.set('operator_id', sidebar.dataset.operatorId || '');
                     url.searchParams.set('customer_category_id', sidebar.dataset.categoryId || '');
@@ -174,7 +170,10 @@
                     if (res.status === 401 || res.status === 419) { window.location.reload(); return; }
                     if (!res.ok) return;
                     const data = await res.json();
-                    if (typeof data.html === 'string') sidebar.innerHTML = data.html;
+                    if (typeof data.html === 'string' && data.html !== lastHtml) {
+                        sidebar.innerHTML = data.html;
+                        lastHtml = data.html;
+                    }
                 } catch (_) {}
                 finally { polling = false; }
             };
