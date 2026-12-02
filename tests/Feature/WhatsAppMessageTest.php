@@ -6,9 +6,11 @@ use App\Actions\ProcessWhatsAppWebhook;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\User;
+use App\Models\WhatsAppInstance;
 use App\Models\WhatsAppMessage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -40,7 +42,9 @@ class WhatsAppMessageTest extends TestCase
     {
         $contact = $this->contactWithWhatsapp();
         $otherContact = $this->contactWithWhatsapp(['name' => 'Outro contato']);
-        Sanctum::actingAs(User::factory()->create(), ['*']);
+        $user = User::factory()->create();
+        $this->ownDefaultInstance($user);
+        Sanctum::actingAs($user, ['*']);
 
         $first = WhatsAppMessage::create([
             'contact_id' => $contact->id,
@@ -81,6 +85,7 @@ class WhatsAppMessageTest extends TestCase
 
         $contact = $this->contactWithWhatsapp();
         $user = User::factory()->create();
+        $this->ownDefaultInstance($user);
         Sanctum::actingAs($user, ['*']);
 
         $response = $this->postJson("/api/v1/contacts/{$contact->id}/whatsapp-messages", [
@@ -104,6 +109,36 @@ class WhatsAppMessageTest extends TestCase
         });
     }
 
+    public function test_sending_through_another_users_number_is_rejected(): void
+    {
+        Bus::fake();
+
+        $user = User::factory()->create();
+        $this->ownDefaultInstance($user);
+
+        $otherOwner = User::factory()->create();
+        $otherInstance = WhatsAppInstance::create([
+            'name' => 'numero-de-outro',
+            'label' => 'Número de outro',
+            'owner_id' => $otherOwner->id,
+            'is_active' => true,
+        ]);
+
+        Sanctum::actingAs($user, ['*']);
+        $contact = $this->contactWithWhatsapp();
+
+        $this->postJson("/api/v1/contacts/{$contact->id}/whatsapp-messages", [
+            'body' => 'Tentativa por número alheio',
+            'whatsapp_instance_id' => $otherInstance->id,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('whatsapp_instance_id');
+
+        $this->assertDatabaseMissing('whatsapp_messages', [
+            'body' => 'Tentativa por número alheio',
+        ]);
+    }
+
     public function test_send_job_merges_with_echo_that_arrived_first(): void
     {
         Http::preventStrayRequests();
@@ -115,6 +150,7 @@ class WhatsAppMessageTest extends TestCase
 
         $contact = $this->contactWithWhatsapp();
         $user = User::factory()->create();
+        $this->ownDefaultInstance($user);
         Sanctum::actingAs($user, ['*']);
 
         app(ProcessWhatsAppWebhook::class)->handle([
@@ -181,7 +217,9 @@ class WhatsAppMessageTest extends TestCase
         ]);
 
         $contact = $this->contactWithWhatsapp();
-        Sanctum::actingAs(User::factory()->create(), ['*']);
+        $user = User::factory()->create();
+        $this->ownDefaultInstance($user);
+        Sanctum::actingAs($user, ['*']);
 
         $response = $this->postJson("/api/v1/contacts/{$contact->id}/whatsapp-messages", [
             'body' => 'Mensagem que falha',
@@ -204,7 +242,9 @@ class WhatsAppMessageTest extends TestCase
 
     public function test_web_page_renders_thread_and_escapes_message_body(): void
     {
-        $this->actingAs(User::factory()->create());
+        $user = User::factory()->create();
+        $this->ownDefaultInstance($user);
+        $this->actingAs($user);
         $contact = $this->contactWithWhatsapp();
         WhatsAppMessage::create([
             'contact_id' => $contact->id,
@@ -223,7 +263,9 @@ class WhatsAppMessageTest extends TestCase
 
     public function test_web_page_shows_latest_message_at_the_bottom(): void
     {
-        $this->actingAs(User::factory()->create());
+        $user = User::factory()->create();
+        $this->ownDefaultInstance($user);
+        $this->actingAs($user);
         $contact = $this->contactWithWhatsapp();
 
         $older = WhatsAppMessage::create([
@@ -256,7 +298,9 @@ class WhatsAppMessageTest extends TestCase
             ]),
         ]);
 
-        $this->actingAs(User::factory()->create());
+        $user = User::factory()->create();
+        $this->ownDefaultInstance($user);
+        $this->actingAs($user);
         $contact = $this->contactWithWhatsapp();
 
         $this->post(route('web.contacts.whatsapp.store', $contact), ['body' => 'Mensagem pelo painel'])
@@ -273,12 +317,13 @@ class WhatsAppMessageTest extends TestCase
 
     public function test_can_send_message_via_specific_instance(): void
     {
-        \Illuminate\Support\Facades\Bus::fake();
+        Bus::fake();
         $user = User::factory()->create();
         $contact = $this->contactWithWhatsapp();
-        $instance = \App\Models\WhatsAppInstance::create([
+        $instance = WhatsAppInstance::create([
             'name' => 'vendas',
             'label' => 'Vendas',
+            'owner_id' => $user->id,
             'is_active' => true,
         ]);
 
@@ -295,6 +340,17 @@ class WhatsAppMessageTest extends TestCase
             'whatsapp_instance_id' => $instance->id,
             'status' => WhatsAppMessage::STATUS_QUEUED,
         ]);
+    }
+
+    private function ownDefaultInstance(User $user): WhatsAppInstance
+    {
+        $instance = WhatsAppInstance::query()
+            ->where('name', config('services.evolution.instance', 'crm'))
+            ->firstOrFail();
+
+        $instance->forceFill(['owner_id' => $user->id])->save();
+
+        return $instance;
     }
 
     private function contactWithWhatsapp(array $attributes = []): Contact

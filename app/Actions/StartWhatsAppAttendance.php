@@ -16,15 +16,25 @@ final class StartWhatsAppAttendance
         ?User $assignedBy = null,
         ?WhatsAppInstance $instance = null,
     ): WhatsAppAttendance {
-        $instance ??= $this->resolveInstance($contact);
+        $instance ??= $this->resolveInstance($contact, $operator);
 
         return DB::transaction(function () use ($contact, $operator, $assignedBy, $instance): WhatsAppAttendance {
-            $contact->whatsappAttendances()->open()->each(function (WhatsAppAttendance $attendance): void {
-                $attendance->update([
-                    'status' => WhatsAppAttendance::STATUS_TRANSFERRED,
-                    'ended_at' => now(),
-                ]);
-            });
+            // A contact may be attended by different numbers at the same time.
+            // Starting an attendance only transfers the previous one for the
+            // same number, leaving conversations on other numbers untouched.
+            $contact->whatsappAttendances()
+                ->open()
+                ->when(
+                    $instance !== null,
+                    fn ($query) => $query->where('whatsapp_instance_id', $instance->id),
+                    fn ($query) => $query->whereNull('whatsapp_instance_id'),
+                )
+                ->each(function (WhatsAppAttendance $attendance): void {
+                    $attendance->update([
+                        'status' => WhatsAppAttendance::STATUS_TRANSFERRED,
+                        'ended_at' => now(),
+                    ]);
+                });
 
             $contact->forceFill(['assigned_user_id' => $operator->id])->save();
 
@@ -38,18 +48,17 @@ final class StartWhatsAppAttendance
         });
     }
 
-    private function resolveInstance(Contact $contact): ?WhatsAppInstance
+    private function resolveInstance(Contact $contact, User $operator): ?WhatsAppInstance
     {
+        $query = WhatsAppInstance::query()->where('is_active', true)->visibleTo($operator);
+
         $lastInstanceId = $contact->whatsappMessages()
-            ->whereNotNull('whatsapp_instance_id')
+            ->whereIn('whatsapp_instance_id', (clone $query)->select('id'))
             ->latest('id')
             ->value('whatsapp_instance_id');
 
         if ($lastInstanceId !== null) {
-            $instance = WhatsAppInstance::query()
-                ->whereKey($lastInstanceId)
-                ->where('is_active', true)
-                ->first();
+            $instance = (clone $query)->whereKey($lastInstanceId)->first();
 
             if ($instance) {
                 return $instance;
@@ -58,8 +67,7 @@ final class StartWhatsAppAttendance
 
         $fallbackName = (string) config('services.evolution.instance', 'crm');
 
-        return WhatsAppInstance::query()
-            ->where('is_active', true)
+        return $query
             ->when($fallbackName !== '', fn ($query) => $query->orderByRaw('name = ? desc', [$fallbackName]))
             ->orderBy('id')
             ->first();

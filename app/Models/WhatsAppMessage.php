@@ -56,6 +56,26 @@ class WhatsAppMessage extends Model
      */
     protected $table = 'whatsapp_messages';
 
+    protected static function booted(): void
+    {
+        // Every conversation belongs to a number. Calls that predate the
+        // multi-instance model (and legacy imports) fall back to the main
+        // active instance instead of leaving the message unattributed.
+        static::creating(function (WhatsAppMessage $message): void {
+            if ($message->whatsapp_instance_id !== null) {
+                return;
+            }
+
+            $fallbackName = (string) config('services.evolution.instance', 'crm');
+
+            $message->whatsapp_instance_id = WhatsAppInstance::query()
+                ->where('is_active', true)
+                ->when($fallbackName !== '', fn ($query) => $query->orderByRaw('name = ? desc', [$fallbackName]))
+                ->orderBy('id')
+                ->value('id');
+        });
+    }
+
     protected function casts(): array
     {
         return [

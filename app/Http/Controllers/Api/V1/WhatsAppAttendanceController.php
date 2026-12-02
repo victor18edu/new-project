@@ -43,9 +43,20 @@ class WhatsAppAttendanceController extends BaseApiController
             ->when($to !== '', fn (Builder $query) => $query->whereDate('started_at', '<=', $to));
 
         $user = $request->user();
+        $visibleIds = WhatsAppInstance::query()
+            ->where('is_active', true)
+            ->visibleTo($user)
+            ->pluck('id');
+
+        if ($instanceId !== '') {
+            abort_unless($visibleIds->contains((int) $instanceId), 404);
+        }
 
         if (! OperatorRole::canViewAllConversations($user)) {
-            $query->where('operator_id', $user->id);
+            $query->where(function (Builder $query) use ($user, $visibleIds): void {
+                $query->where('operator_id', $user->id)
+                    ->orWhereIn('whatsapp_instance_id', $visibleIds);
+            });
         }
 
         $attendances = $query->orderByDesc('started_at')
@@ -74,8 +85,19 @@ class WhatsAppAttendanceController extends BaseApiController
 
         $instanceId = $request->input('whatsapp_instance_id');
         $instance = filled($instanceId)
-            ? WhatsAppInstance::query()->whereKey($instanceId)->where('is_active', true)->first()
+            ? WhatsAppInstance::query()
+                ->whereKey($instanceId)
+                ->where('is_active', true)
+                ->visibleTo($request->user())
+                ->first()
             : null;
+
+        abort_if(filled($instanceId) && $instance === null, 404);
+        abort_if(
+            ! OperatorRole::canViewAllConversations($request->user()) && $instance === null,
+            403,
+            'Nenhum número de WhatsApp está vinculado a você.',
+        );
 
         $attendance = $action->handle($contact, $request->user(), $request->user(), $instance);
 

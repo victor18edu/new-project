@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Contact;
 use App\Models\User;
+use App\Models\WhatsAppInstance;
 use App\Models\WhatsAppMessage;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -21,14 +22,23 @@ class WhatsAppInboxTest extends TestCase
         $this->get(route('web.whatsapp.inbox'))->assertRedirect('/login');
     }
 
-    public function test_sales_rep_sees_only_contacts_assigned_to_them(): void
+    public function test_sales_rep_sees_only_conversations_of_their_own_number(): void
     {
         $user = User::factory()->create();
         $other = User::factory()->create();
 
+        $mineInstance = $this->instanceFor($user, ['name' => 'meu-numero', 'label' => 'Meu número']);
+        $theirInstance = $this->instanceFor($other, ['name' => 'numero-alheio', 'label' => 'Número alheio']);
+        $unownedInstance = $this->instanceFor(null, ['name' => 'sem-dono', 'label' => 'Sem responsável']);
+
         $mine = $this->contactWithWhatsapp($user, ['name' => 'Contato Meu']);
+        $this->messageFor($mine, 'Mensagem minha', now(), $mineInstance);
+
         $theirs = $this->contactWithWhatsapp($other, ['name' => 'Contato Alheio']);
-        $unassigned = $this->contactWithWhatsapp(null, ['name' => 'Contato Sem Responsavel']);
+        $this->messageFor($theirs, 'Mensagem alheia', now(), $theirInstance);
+
+        $unowned = $this->contactWithWhatsapp(null, ['name' => 'Contato Sem Responsavel']);
+        $this->messageFor($unowned, 'Mensagem sem responsável', now(), $unownedInstance);
 
         $this->actingAs($user)
             ->get(route('web.whatsapp.inbox'))
@@ -37,16 +47,63 @@ class WhatsAppInboxTest extends TestCase
             ->assertDontSee('Contato Alheio')
             ->assertDontSee('Contato Sem Responsavel');
 
-        $this->assertTrue($mine->assignedUser->is($user));
-        $this->assertTrue($theirs->assignedUser->is($other));
-        $this->assertNull($unassigned->assignedUser);
+        $this->assertSame($user->id, $mineInstance->owner_id);
+        $this->assertSame($other->id, $theirInstance->owner_id);
+        $this->assertNull($unownedInstance->owner_id);
+    }
+
+    public function test_same_contact_is_split_into_one_conversation_per_number(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $ownerA = User::factory()->create();
+        $ownerB = User::factory()->create();
+
+        $instanceA = $this->instanceFor($ownerA, ['name' => 'numero-a', 'label' => 'Número A']);
+        $instanceB = $this->instanceFor($ownerB, ['name' => 'numero-b', 'label' => 'Número B']);
+
+        $contact = $this->contactWithWhatsapp($ownerA, ['name' => 'Contato Compartilhado']);
+        $this->messageFor($contact, 'Mensagem do número A', now()->subMinute(), $instanceA);
+        $this->messageFor($contact, 'Mensagem do número B', now(), $instanceB);
+
+        $this->actingAs($ownerA)
+            ->get(route('web.whatsapp.inbox'))
+            ->assertOk()
+            ->assertViewHas('contacts', function (LengthAwarePaginator $contacts) use ($instanceA): bool {
+                return $contacts->total() === 1
+                    && (int) $contacts->first()->conversation_instance_id === $instanceA->id
+                    && $contacts->first()->latest_body === 'Mensagem do número A';
+            });
+
+        $this->actingAs($admin)
+            ->get(route('web.whatsapp.inbox'))
+            ->assertOk()
+            ->assertViewHas('contacts', function (LengthAwarePaginator $contacts) use ($instanceA, $instanceB): bool {
+                $instances = $contacts->getCollection()
+                    ->pluck('conversation_instance_id')
+                    ->map(fn ($id): int => (int) $id)
+                    ->all();
+
+                sort($instances);
+
+                return $contacts->total() === 2
+                    && $instances === [$instanceA->id, $instanceB->id];
+            });
     }
 
     public function test_admin_and_manager_see_all_conversations(): void
     {
+        $first = $this->instanceFor(User::factory()->create(), ['name' => 'primeiro', 'label' => 'Primeiro']);
+        $second = $this->instanceFor(User::factory()->create(), ['name' => 'segundo', 'label' => 'Segundo']);
+        $unowned = $this->instanceFor(null, ['name' => 'sem-dono', 'label' => 'Sem responsável']);
+
         $mine = $this->contactWithWhatsapp(User::factory()->create(), ['name' => 'Contato Meu']);
+        $this->messageFor($mine, 'Mensagem do primeiro', now(), $first);
+
         $theirs = $this->contactWithWhatsapp(User::factory()->create(), ['name' => 'Contato Alheio']);
+        $this->messageFor($theirs, 'Mensagem do segundo', now(), $second);
+
         $unassigned = $this->contactWithWhatsapp(null, ['name' => 'Contato Sem Responsavel']);
+        $this->messageFor($unassigned, 'Mensagem sem responsável', now(), $unowned);
 
         foreach (['admin', 'manager'] as $role) {
             $manager = User::factory()->create(['role' => $role]);
@@ -67,17 +124,17 @@ class WhatsAppInboxTest extends TestCase
     public function test_inbox_orders_by_latest_message_and_paginates(): void
     {
         $user = User::factory()->create();
-
-        $old = $this->contactWithWhatsapp($user, ['name' => 'Contato Antigo']);
-        $this->messageFor($old, 'Mensagem antiga', now()->subDays(3));
+        $instance = $this->instanceFor($user, ['name' => 'meu-numero', 'label' => 'Meu número']);
 
         $recent = $this->contactWithWhatsapp($user, ['name' => 'Contato Recente']);
-        $this->messageFor($recent, 'Mensagem recente', now());
+        $this->messageFor($recent, 'Mensagem recente', now(), $instance);
 
-        $never = $this->contactWithWhatsapp($user, ['name' => 'Contato Sem Mensagem']);
+        $old = $this->contactWithWhatsapp($user, ['name' => 'Contato Antigo']);
+        $this->messageFor($old, 'Mensagem antiga', now()->subDays(3), $instance);
 
-        foreach (range(1, 13) as $index) {
-            $this->contactWithWhatsapp($user, ['name' => "Contato Extra {$index}"]);
+        foreach (range(1, 14) as $index) {
+            $extra = $this->contactWithWhatsapp($user, ['name' => "Contato Extra {$index}"]);
+            $this->messageFor($extra, "Mensagem extra {$index}", now()->subDays(4)->subMinutes($index), $instance);
         }
 
         $this->actingAs($user)
@@ -95,22 +152,26 @@ class WhatsAppInboxTest extends TestCase
         $this->actingAs($user)
             ->get(route('web.whatsapp.inbox', ['page' => 2]))
             ->assertOk()
-            ->assertSee('Contato Sem Mensagem');
-
-        $this->assertNotNull($never->id);
+            ->assertSee('Contato Extra 14');
     }
 
     public function test_inbox_search_filters_by_contact_name_and_company(): void
     {
         $user = User::factory()->create();
+        $instance = $this->instanceFor($user, ['name' => 'meu-numero', 'label' => 'Meu número']);
         $company = $this->createCompany(['trade_name' => 'Acme Inbox']);
 
-        $this->contactWithWhatsapp($user, ['name' => 'Contato Buscado']);
-        $this->contactWithWhatsapp($user, [
+        $searched = $this->contactWithWhatsapp($user, ['name' => 'Contato Buscado']);
+        $this->messageFor($searched, 'Mensagem buscada', now(), $instance);
+
+        $byCompany = $this->contactWithWhatsapp($user, [
             'name' => 'Outro Contato',
             'company_id' => $company->id,
         ]);
-        $this->contactWithWhatsapp($user, ['name' => 'Contato Oculto']);
+        $this->messageFor($byCompany, 'Mensagem da empresa', now(), $instance);
+
+        $hidden = $this->contactWithWhatsapp($user, ['name' => 'Contato Oculto']);
+        $this->messageFor($hidden, 'Mensagem oculta', now(), $instance);
 
         $this->actingAs($user)
             ->get(route('web.whatsapp.inbox', ['q' => 'Acme Inbox']))
@@ -126,13 +187,21 @@ class WhatsAppInboxTest extends TestCase
             ->assertDontSee('Contato Oculto');
     }
 
-    public function test_user_cannot_open_conversation_from_another_responsible(): void
+    public function test_operator_cannot_open_a_conversation_of_another_number(): void
     {
         $user = User::factory()->create();
-        $other = $this->contactWithWhatsapp(User::factory()->create(), ['name' => 'Contato Alheio']);
+        $this->instanceFor($user, ['name' => 'meu-numero', 'label' => 'Meu número']);
+
+        $otherInstance = $this->instanceFor(
+            User::factory()->create(),
+            ['name' => 'numero-alheio', 'label' => 'Número alheio'],
+        );
+
+        $contact = $this->contactWithWhatsapp(User::factory()->create(), ['name' => 'Contato Alheio']);
+        $this->messageFor($contact, 'Mensagem alheia', now(), $otherInstance);
 
         $this->actingAs($user)
-            ->get(route('web.whatsapp.inbox.contact', $other))
+            ->get(route('web.whatsapp.inbox.contact', $contact))
             ->assertNotFound();
     }
 
@@ -150,8 +219,11 @@ class WhatsAppInboxTest extends TestCase
         ]);
 
         $user = User::factory()->create();
+        $instance = $this->defaultInstance();
+        $instance->forceFill(['owner_id' => $user->id])->save();
+
         $contact = $this->contactWithWhatsapp($user, ['name' => 'Contato Inbox']);
-        $this->messageFor($contact, '<script>alert("xss")</script>', now());
+        $this->messageFor($contact, '<script>alert("xss")</script>', now(), $instance);
 
         $this->actingAs($user)
             ->get(route('web.whatsapp.inbox.contact', $contact))
@@ -163,12 +235,16 @@ class WhatsAppInboxTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('web.whatsapp.inbox.store', $contact), ['body' => 'Mensagem pela inbox'])
-            ->assertRedirect(route('web.whatsapp.inbox.contact', $contact))
+            ->assertRedirect(route('web.whatsapp.inbox.contact', [
+                'contact' => $contact,
+                'instance_id' => $instance->id,
+            ]))
             ->assertSessionHas('status', 'Mensagem enfileirada para envio.');
 
         $this->assertDatabaseHas('whatsapp_messages', [
             'contact_id' => $contact->id,
             'user_id' => $user->id,
+            'whatsapp_instance_id' => $instance->id,
             'body' => 'Mensagem pela inbox',
             'provider_message_id' => 'BAEINBOX',
             'status' => WhatsAppMessage::STATUS_SENT,
@@ -185,9 +261,10 @@ class WhatsAppInboxTest extends TestCase
     public function test_inbox_shows_latest_message_at_the_bottom(): void
     {
         $user = User::factory()->create();
+        $instance = $this->instanceFor($user, ['name' => 'meu-numero', 'label' => 'Meu número']);
         $contact = $this->contactWithWhatsapp($user);
-        $this->messageFor($contact, 'Mensagem antiga da inbox', now()->subMinutes(2));
-        $this->messageFor($contact, 'Mensagem recente da inbox', now());
+        $this->messageFor($contact, 'Mensagem antiga da inbox', now()->subMinutes(2), $instance);
+        $this->messageFor($contact, 'Mensagem recente da inbox', now(), $instance);
 
         $this->actingAs($user)
             ->get(route('web.whatsapp.inbox.contact', $contact))
@@ -235,6 +312,23 @@ class WhatsAppInboxTest extends TestCase
         ]);
     }
 
+    private function defaultInstance(): WhatsAppInstance
+    {
+        return WhatsAppInstance::query()
+            ->where('name', config('services.evolution.instance', 'crm'))
+            ->firstOrFail();
+    }
+
+    private function instanceFor(?User $owner, array $attributes = []): WhatsAppInstance
+    {
+        return WhatsAppInstance::create(array_merge([
+            'name' => 'instancia-'.fake()->unique()->numerify('######'),
+            'label' => 'Instância '.fake()->unique()->numerify('######'),
+            'owner_id' => $owner?->id,
+            'is_active' => true,
+        ], $attributes));
+    }
+
     private function contactWithWhatsapp(?User $assigned, array $attributes = []): Contact
     {
         return Contact::create(array_merge([
@@ -245,10 +339,15 @@ class WhatsAppInboxTest extends TestCase
         ], $attributes));
     }
 
-    private function messageFor(Contact $contact, string $body, Carbon $timestamp): WhatsAppMessage
-    {
+    private function messageFor(
+        Contact $contact,
+        string $body,
+        Carbon $timestamp,
+        ?WhatsAppInstance $instance = null,
+    ): WhatsAppMessage {
         $message = WhatsAppMessage::create([
             'contact_id' => $contact->id,
+            'whatsapp_instance_id' => $instance?->id,
             'direction' => WhatsAppMessage::DIRECTION_INBOUND,
             'status' => WhatsAppMessage::STATUS_RECEIVED,
             'body' => $body,

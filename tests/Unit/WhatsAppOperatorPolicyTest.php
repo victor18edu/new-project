@@ -69,7 +69,7 @@ class WhatsAppOperatorPolicyTest extends TestCase
         }
     }
 
-    public function test_assign_allows_an_operator_only_for_their_own_contact(): void
+    public function test_assign_allows_any_active_operator(): void
     {
         $policy = new WhatsAppOperatorPolicy;
         $operator = User::factory()->create(['role' => OperatorRole::OPERATOR]);
@@ -77,9 +77,11 @@ class WhatsAppOperatorPolicyTest extends TestCase
         $unassigned = Contact::factory()->create(['assigned_user_id' => null]);
         $theirs = Contact::factory()->create(['assigned_user_id' => User::factory()->create()->id]);
 
+        // The number scope is enforced by the controllers, so choosing a
+        // conversation is allowed for every active operator.
         $this->assertTrue($policy->assign($operator, $mine));
-        $this->assertFalse($policy->assign($operator, $unassigned));
-        $this->assertFalse($policy->assign($operator, $theirs));
+        $this->assertTrue($policy->assign($operator, $unassigned));
+        $this->assertTrue($policy->assign($operator, $theirs));
     }
 
     public function test_assign_denies_inactive_managers_and_operators(): void

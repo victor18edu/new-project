@@ -14,8 +14,12 @@ class WhatsAppAttendancePolicy
             return true;
         }
 
-        return $attendance->operator_id === $user->id
-            || $attendance->contact?->assigned_user_id === $user->id;
+        if ($attendance->operator_id === $user->id) {
+            return true;
+        }
+
+        return $attendance->whatsapp_instance_id !== null
+            && $attendance->instance?->owner_id === $user->id;
     }
 
     public function close(User $user, WhatsAppAttendance $attendance): bool

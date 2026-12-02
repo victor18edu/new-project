@@ -69,4 +69,9 @@ class User extends Authenticatable
     {
         return $this->hasMany(WhatsAppAttendance::class, 'operator_id');
     }
+
+    public function whatsappInstances()
+    {
+        return $this->hasMany(WhatsAppInstance::class, 'owner_id');
+    }
 }

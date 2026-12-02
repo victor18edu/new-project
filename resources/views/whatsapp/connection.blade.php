@@ -22,7 +22,7 @@
             <h2 class="text-sm font-semibold text-slate-800">Adicionar número</h2>
             <p class="mt-1 text-sm text-slate-500">Crie uma instância na Evolution para conectar outro WhatsApp.</p>
 
-            <form method="POST" action="{{ route('web.whatsapp.connection.store') }}" class="mt-4 grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+            <form method="POST" action="{{ route('web.whatsapp.connection.store') }}" class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto]">
                 @csrf
                 <div>
                     <label for="label" class="mb-1 block text-xs font-medium text-slate-600">Nome exibido</label>
@@ -36,6 +36,15 @@
                            class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
                            placeholder="ex.: comercial">
                     <p class="mt-1 text-[11px] text-slate-400">Letras minúsculas, números, hífen ou underscore.</p>
+                </div>
+                <div>
+                    <label for="owner_id" class="mb-1 block text-xs font-medium text-slate-600">Funcionário responsável</label>
+                    <select id="owner_id" name="owner_id" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                        <option value="">Sem responsável</option>
+                        @foreach ($owners as $owner)
+                            <option value="{{ $owner->id }}" @selected((string) old('owner_id') === (string) $owner->id)>{{ $owner->name }}</option>
+                        @endforeach
+                    </select>
                 </div>
                 <div class="flex items-end">
                     <button type="submit" class="inline-flex w-full items-center justify-center rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 sm:w-auto">
@@ -63,6 +72,10 @@
                         <div class="min-w-0">
                             <h3 class="truncate text-sm font-semibold text-slate-900">{{ $instance['label'] }}</h3>
                             <p class="mt-0.5 text-xs text-slate-500">Instância: <code class="rounded bg-slate-100 px-1 py-0.5">{{ $instance['name'] }}</code></p>
+                            <p class="mt-1 text-xs text-slate-500">
+                                Responsável:
+                                <span class="font-medium text-slate-700">{{ $instance['owner_name'] ?? 'sem responsável' }}</span>
+                            </p>
                         </div>
                         <span class="inline-flex shrink-0 items-center gap-2 rounded-full px-3 py-1 text-xs font-medium ring-1"
                               :class="state === 'open' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : (state === 'error' ? 'bg-rose-50 text-rose-700 ring-rose-200' : 'bg-amber-50 text-amber-700 ring-amber-200')">
@@ -98,6 +111,22 @@
                             </div>
                         </template>
                     </div>
+
+                    <form method="POST" action="{{ route('web.whatsapp.connection.owner', ['instance' => $instance['id']]) }}" class="mt-4 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-4">
+                        @csrf
+                        <div class="min-w-0 flex-1">
+                            <label for="owner-{{ $instance['id'] }}" class="mb-1 block text-xs font-medium text-slate-600">Funcionário responsável</label>
+                            <select id="owner-{{ $instance['id'] }}" name="owner_id" class="block w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                                <option value="">Sem responsável</option>
+                                @foreach ($owners as $owner)
+                                    <option value="{{ $owner->id }}" @selected((string) $instance['owner_id'] === (string) $owner->id)>{{ $owner->name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <button type="submit" class="rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700">
+                            Salvar responsável
+                        </button>
+                    </form>
 
                     <form method="POST" action="{{ route('web.whatsapp.connection.configure', ['instance' => $instance['id']]) }}" class="mt-4">
                         @csrf

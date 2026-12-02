@@ -22,7 +22,11 @@ final class SendWhatsAppMessage
             throw new RuntimeException('O contato não possui um número de WhatsApp válido.');
         }
 
-        $instance ??= $this->resolveInstance($contact);
+        $instance ??= $this->resolveInstance($contact, $user);
+
+        if ($instance === null) {
+            throw new RuntimeException('Nenhum número de WhatsApp está vinculado a este usuário.');
+        }
 
         $message = $contact->whatsappMessages()->create([
             'whatsapp_instance_id' => $instance?->id,
@@ -37,18 +41,21 @@ final class SendWhatsAppMessage
         return $message;
     }
 
-    private function resolveInstance(Contact $contact): ?WhatsAppInstance
+    private function resolveInstance(Contact $contact, ?User $user): ?WhatsAppInstance
     {
+        $query = WhatsAppInstance::query()->where('is_active', true);
+
+        if ($user !== null) {
+            $query->visibleTo($user);
+        }
+
         $lastInstanceId = $contact->whatsappMessages()
-            ->whereNotNull('whatsapp_instance_id')
+            ->whereIn('whatsapp_instance_id', (clone $query)->select('id'))
             ->latest('id')
             ->value('whatsapp_instance_id');
 
         if ($lastInstanceId !== null) {
-            $instance = WhatsAppInstance::query()
-                ->whereKey($lastInstanceId)
-                ->where('is_active', true)
-                ->first();
+            $instance = (clone $query)->whereKey($lastInstanceId)->first();
 
             if ($instance) {
                 return $instance;
@@ -57,8 +64,7 @@ final class SendWhatsAppMessage
 
         $fallbackName = (string) config('services.evolution.instance', 'crm');
 
-        return WhatsAppInstance::query()
-            ->where('is_active', true)
+        return $query
             ->when($fallbackName !== '', fn ($query) => $query->orderByRaw('name = ? desc', [$fallbackName]))
             ->orderBy('id')
             ->first();

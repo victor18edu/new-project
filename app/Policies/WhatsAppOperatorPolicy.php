@@ -18,8 +18,8 @@ class WhatsAppOperatorPolicy extends CrmPolicy
     }
 
     /**
-     * The inbox list is scoped by the controller. From a contact page any
-     * active operator can still open and reply in the conversation.
+     * The inbox list and the messages are scoped by the instance the user can
+     * access. The policy only checks that the user is an active operator.
      */
     public function viewConversation(User $user, Contact $contact): bool
     {
@@ -31,14 +31,13 @@ class WhatsAppOperatorPolicy extends CrmPolicy
         return $this->viewConversation($user, $contact);
     }
 
+    /**
+     * Attending a conversation is scoped by instance in the controllers. Any
+     * active operator may assume a conversation of a number they manage.
+     */
     public function assign(User $user, Contact $contact): bool
     {
-        if (OperatorRole::isManager($user)) {
-            return true;
-        }
-
-        return OperatorRole::isOperator($user)
-            && $contact->assigned_user_id === $user->id;
+        return OperatorRole::isOperator($user);
     }
 
     public function viewHistory(User $user): bool

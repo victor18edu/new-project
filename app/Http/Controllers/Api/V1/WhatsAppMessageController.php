@@ -22,10 +22,20 @@ class WhatsAppMessageController extends BaseApiController
         Gate::authorize('view', $contact);
 
         $instanceId = (string) $request->query('instance_id', '');
+        $user = $request->user();
+        $visibleIds = WhatsAppInstance::query()
+            ->where('is_active', true)
+            ->visibleTo($user)
+            ->pluck('id');
+
+        if ($instanceId !== '') {
+            abort_unless($visibleIds->contains((int) $instanceId), 404);
+        }
 
         $messages = $contact->whatsappMessages()
             ->with(['sender:id,name', 'editor:id,name', 'instance:id,name,label'])
             ->when($instanceId !== '', fn ($query) => $query->where('whatsapp_instance_id', $instanceId))
+            ->when($instanceId === '', fn ($query) => $query->whereIn('whatsapp_instance_id', $visibleIds))
             ->latest('created_at')
             ->latest('id')
             ->paginate(20);
@@ -38,7 +48,14 @@ class WhatsAppMessageController extends BaseApiController
         Gate::authorize('sendMessage', $contact);
 
         $instanceId = $request->validated('whatsapp_instance_id');
-        $instance = $instanceId ? WhatsAppInstance::query()->whereKey($instanceId)->where('is_active', true)->first() : null;
+        $instance = $instanceId
+            ? WhatsAppInstance::query()
+                ->whereKey($instanceId)
+                ->where('is_active', true)
+                ->visibleTo($request->user())
+                ->first()
+            : null;
+
         $message = $action->handle($contact, $request->validated()['body'], $request->user(), $instance);
         $message->refresh();
 

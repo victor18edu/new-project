@@ -5,6 +5,7 @@ namespace Tests\Unit;
 use App\Models\Contact;
 use App\Models\User;
 use App\Models\WhatsAppAttendance;
+use App\Models\WhatsAppInstance;
 use App\Policies\WhatsAppAttendancePolicy;
 use App\Support\OperatorRole;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -32,11 +33,22 @@ class WhatsAppAttendancePolicyTest extends TestCase
         $this->assertTrue($policy->view($operator, $this->attendance($operator->id)));
     }
 
-    public function test_operator_can_view_an_attendance_of_a_contact_assigned_to_them(): void
+    public function test_operator_can_view_an_attendance_of_their_own_number(): void
     {
         $policy = new WhatsAppAttendancePolicy;
         $operator = User::factory()->create(['role' => OperatorRole::OPERATOR]);
-        $attendance = $this->attendance(User::factory()->create()->id, WhatsAppAttendance::STATUS_OPEN, $operator->id);
+        $instance = WhatsAppInstance::create([
+            'name' => 'numero-operador',
+            'label' => 'Número do operador',
+            'owner_id' => $operator->id,
+            'is_active' => true,
+        ]);
+        $attendance = $this->attendance(
+            User::factory()->create()->id,
+            WhatsAppAttendance::STATUS_OPEN,
+            null,
+            $instance->id,
+        );
 
         $this->assertTrue($policy->view($operator, $attendance));
     }
@@ -103,12 +115,14 @@ class WhatsAppAttendancePolicyTest extends TestCase
     private function attendance(
         int $operatorId,
         string $status = WhatsAppAttendance::STATUS_OPEN,
-        ?int $assignedUserId = null
+        ?int $assignedUserId = null,
+        ?int $instanceId = null,
     ): WhatsAppAttendance {
         $contact = Contact::factory()->create(['assigned_user_id' => $assignedUserId]);
 
         return WhatsAppAttendance::factory()->create([
             'contact_id' => $contact->id,
+            'whatsapp_instance_id' => $instanceId,
             'operator_id' => $operatorId,
             'status' => $status,
         ]);

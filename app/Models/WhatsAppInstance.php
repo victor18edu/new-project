@@ -2,13 +2,16 @@
 
 namespace App\Models;
 
+use App\Support\OperatorRole;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
+    'owner_id',
     'name',
     'label',
     'phone_number',
@@ -30,6 +33,11 @@ class WhatsAppInstance extends BaseModel
         ];
     }
 
+    public function owner(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'owner_id');
+    }
+
     public function messages(): HasMany
     {
         return $this->hasMany(WhatsAppMessage::class, 'whatsapp_instance_id');
@@ -38,6 +46,26 @@ class WhatsAppInstance extends BaseModel
     public function attendances(): HasMany
     {
         return $this->hasMany(WhatsAppAttendance::class, 'whatsapp_instance_id');
+    }
+
+    /**
+     * Managers can see every number. Everyone else only sees the number they
+     * are responsible for.
+     */
+    #[Scope]
+    protected function visibleTo(Builder $query, User $user): Builder
+    {
+        if (OperatorRole::canViewAllConversations($user)) {
+            return $query;
+        }
+
+        return $query->where('owner_id', $user->id);
+    }
+
+    public function isVisibleTo(User $user): bool
+    {
+        return OperatorRole::canViewAllConversations($user)
+            || $this->owner_id === $user->id;
     }
 
     #[Scope]

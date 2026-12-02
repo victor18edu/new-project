@@ -17,6 +17,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
@@ -30,11 +31,9 @@ class WhatsAppInboxController extends Controller
     public function show(Request $request, Contact $contact): View
     {
         Gate::authorize('viewInbox', Contact::class);
+        Gate::authorize('viewConversation', $contact);
 
-        $selected = $this->scopedContacts()->findOrFail($contact->getKey());
-        Gate::authorize('viewConversation', $selected);
-
-        return $this->renderInbox($request, $selected);
+        return $this->renderInbox($request, $contact);
     }
 
     public function store(
@@ -44,46 +43,55 @@ class WhatsAppInboxController extends Controller
     ): RedirectResponse {
         Gate::authorize('sendMessage', $contact);
 
-        $this->scopedContacts()->findOrFail($contact->getKey());
-        $instanceId = $request->validated('whatsapp_instance_id');
-        $instance = $instanceId ? WhatsAppInstance::query()->whereKey($instanceId)->where('is_active', true)->first() : null;
+        $instance = $this->resolveInstance($request, $contact, $request->user());
+
+        abort_if($instance === null, 403, 'Nenhum número de WhatsApp está vinculado a você.');
+
         $action->handle($contact, $request->validated()['body'], $request->user(), $instance);
 
-        return redirect()->route('web.whatsapp.inbox.contact', $contact)
-            ->with('status', 'Mensagem enfileirada para envio.');
+        return redirect()->route('web.whatsapp.inbox.contact', [
+            'contact' => $contact,
+            'instance_id' => $instance?->id,
+        ])->with('status', 'Mensagem enfileirada para envio.');
     }
 
     public function assume(Request $request, Contact $contact, StartWhatsAppAttendance $action): RedirectResponse
     {
         Gate::authorize('viewInbox', Contact::class);
+        Gate::authorize('assign', $contact);
 
-        $selected = $this->scopedContacts()->findOrFail($contact->getKey());
-        Gate::authorize('assign', $selected);
+        $instance = $this->resolveInstance($request, $contact, $request->user());
 
-        $instanceId = $request->input('whatsapp_instance_id', $request->query('instance_id'));
-        $instance = filled($instanceId)
-            ? WhatsAppInstance::query()->whereKey($instanceId)->where('is_active', true)->first()
-            : null;
+        abort_if($instance === null, 403, 'Nenhum número de WhatsApp está vinculado a você.');
 
-        $action->handle($selected, $request->user(), $request->user(), $instance);
+        $action->handle($contact, $request->user(), $request->user(), $instance);
 
-        return redirect()->route('web.whatsapp.inbox.contact', $selected)
-            ->with('status', 'Atendimento assumido com sucesso.');
+        return redirect()->route('web.whatsapp.inbox.contact', [
+            'contact' => $contact,
+            'instance_id' => $instance?->id,
+        ])->with('status', 'Atendimento assumido com sucesso.');
     }
 
     public function updates(Request $request, Contact $contact): JsonResponse
     {
         Gate::authorize('viewInbox', Contact::class);
-
-        $selected = $this->scopedContacts()->findOrFail($contact->getKey());
-        Gate::authorize('viewConversation', $selected);
+        Gate::authorize('viewConversation', $contact);
 
         $afterId = max(0, (int) $request->query('after_id', 0));
-        $instanceId = (string) $request->query('instance_id', '');
         $since = $this->parseSince($request->query('since'));
+        $visibleIds = $this->visibleInstanceIds($request->user());
 
-        $base = $selected->whatsappMessages()
-            ->when($instanceId !== '', fn (Builder $query) => $query->where('whatsapp_instance_id', $instanceId));
+        $requestedInstanceId = $request->query('instance_id');
+        if (filled($requestedInstanceId)) {
+            abort_unless($visibleIds->contains((int) $requestedInstanceId), 404);
+        }
+
+        $base = $contact->whatsappMessages()
+            ->when(
+                filled($requestedInstanceId),
+                fn (Builder $query) => $query->where('whatsapp_instance_id', (int) $requestedInstanceId),
+                fn (Builder $query) => $query->whereIn('whatsapp_instance_id', $visibleIds),
+            );
 
         $latestId = (int) (clone $base)->max('id');
 
@@ -120,11 +128,11 @@ class WhatsAppInboxController extends Controller
             $messages = $newMessages->concat($changedMessages)->unique('id')->values();
         }
 
-        $payload = $messages->map(function (WhatsAppMessage $message) use ($selected): array {
+        $payload = $messages->map(function (WhatsAppMessage $message) use ($contact): array {
             return [
                 'id' => $message->id,
                 'deleted' => false,
-                'html' => view('whatsapp._message', ['message' => $message, 'contact' => $selected])->render(),
+                'html' => view('whatsapp._message', ['message' => $message, 'contact' => $contact])->render(),
             ];
         })->all();
 
@@ -143,13 +151,15 @@ class WhatsAppInboxController extends Controller
     {
         Gate::authorize('viewInbox', Contact::class);
 
+        $user = $request->user();
         $search = trim((string) $request->query('q', ''));
         $operatorId = (string) $request->query('operator_id', '');
         $categoryId = (string) $request->query('customer_category_id', '');
         $instanceId = (string) $request->query('instance_id', '');
         $selectedId = (int) $request->query('selected_id', 0);
+        $selectedInstanceId = (int) $request->query('selected_instance_id', 0);
 
-        $contacts = $this->scopedContacts($operatorId, $categoryId, $instanceId)
+        $contacts = $this->conversationQuery($user)
             ->when($search !== '', function (Builder $query) use ($search): void {
                 $query->where(function (Builder $query) use ($search): void {
                     $query->where('contacts.name', 'like', "%{$search}%")
@@ -158,8 +168,11 @@ class WhatsAppInboxController extends Controller
                         ->orWhere('companies.trade_name', 'like', "%{$search}%");
                 });
             })
-            ->orderByRaw('COALESCE(latest_message.latest_sent_at, latest_message.latest_created_at) DESC')
-            ->orderByDesc('contacts.updated_at')
+            ->when($operatorId !== '', fn (Builder $query) => $query->where('contacts.assigned_user_id', $operatorId))
+            ->when($categoryId !== '', fn (Builder $query) => $query->where('contacts.customer_category_id', $categoryId))
+            ->when($instanceId !== '', fn (Builder $query) => $query->where('conversations.whatsapp_instance_id', $instanceId))
+            ->orderByRaw('COALESCE(latest_message.sent_at, latest_message.created_at) DESC')
+            ->orderByDesc('latest_message.id')
             ->orderByDesc('contacts.id')
             ->paginate(15)
             ->withQueryString()
@@ -168,7 +181,11 @@ class WhatsAppInboxController extends Controller
         $selected = $selectedId > 0 ? Contact::query()->find($selectedId) : null;
 
         return response()->json([
-            'html' => view('whatsapp._sidebar_list', ['contacts' => $contacts, 'selected' => $selected])->render(),
+            'html' => view('whatsapp._sidebar_list', [
+                'contacts' => $contacts,
+                'selected' => $selected,
+                'selectedInstanceId' => $selectedInstanceId ?: null,
+            ])->render(),
         ]);
     }
 
@@ -189,12 +206,13 @@ class WhatsAppInboxController extends Controller
     {
         Gate::authorize('viewInbox', Contact::class);
 
+        $user = $request->user();
         $search = trim((string) $request->query('q', ''));
         $operatorId = (string) $request->query('operator_id', '');
         $categoryId = (string) $request->query('customer_category_id', '');
         $instanceId = (string) $request->query('instance_id', '');
 
-        $contacts = $this->scopedContacts($operatorId, $categoryId, $instanceId)
+        $contacts = $this->conversationQuery($user)
             ->when($search !== '', function (Builder $query) use ($search): void {
                 $query->where(function (Builder $query) use ($search): void {
                     $query->where('contacts.name', 'like', "%{$search}%")
@@ -203,19 +221,33 @@ class WhatsAppInboxController extends Controller
                         ->orWhere('companies.trade_name', 'like', "%{$search}%");
                 });
             })
-            ->orderByRaw('COALESCE(latest_message.latest_sent_at, latest_message.latest_created_at) DESC')
-            ->orderByDesc('contacts.updated_at')
+            ->when($operatorId !== '', fn (Builder $query) => $query->where('contacts.assigned_user_id', $operatorId))
+            ->when($categoryId !== '', fn (Builder $query) => $query->where('contacts.customer_category_id', $categoryId))
+            ->when($instanceId !== '', fn (Builder $query) => $query->where('conversations.whatsapp_instance_id', $instanceId))
+            ->orderByRaw('COALESCE(latest_message.sent_at, latest_message.created_at) DESC')
+            ->orderByDesc('latest_message.id')
             ->orderByDesc('contacts.id')
             ->paginate(15)
             ->withQueryString();
 
-        $messages = $selected?->whatsappMessages()
-            ->with(['sender:id,name', 'editor:id,name', 'instance:id,name,label'])
-            ->when($instanceId !== '', fn (Builder $query) => $query->where('whatsapp_instance_id', $instanceId))
-            ->latest('created_at')
-            ->latest('id')
-            ->paginate(20)
-            ->withQueryString();
+        $selectedInstanceId = $selected !== null
+            ? $this->resolveInstanceId($request, $selected, $user)
+            : null;
+
+        // The contact only exists for this user through the numbers they own.
+        // If every conversation of the contact belongs to another operator we
+        // deny access instead of showing an empty thread.
+        abort_if($selected !== null && $selectedInstanceId === null, 404);
+
+        $messages = $selected !== null && $selectedInstanceId !== null
+            ? $selected->whatsappMessages()
+                ->with(['sender:id,name', 'editor:id,name', 'instance:id,name,label'])
+                ->where('whatsapp_instance_id', $selectedInstanceId)
+                ->latest('created_at')
+                ->latest('id')
+                ->paginate(20)
+                ->withQueryString()
+            : null;
 
         if ($messages !== null) {
             // Paginate newest first, then display oldest first so the latest
@@ -223,22 +255,29 @@ class WhatsAppInboxController extends Controller
             $messages->setCollection($messages->getCollection()->reverse()->values());
         }
 
-        $instances = WhatsAppInstance::query()->where('is_active', true)->orderBy('label')->get(['id', 'name', 'label']);
-        $defaultInstanceId = $selected?->whatsappMessages()
-            ->whereNotNull('whatsapp_instance_id')
-            ->latest('id')
-            ->value('whatsapp_instance_id');
+        $instances = $this->visibleInstanceQuery($user)
+            ->orderBy('label')
+            ->get(['id', 'name', 'label', 'owner_id']);
+
+        $currentAttendance = $selected !== null && $selectedInstanceId !== null
+            ? $selected->whatsappAttendances()
+                ->with('operator:id,name')
+                ->open()
+                ->where('whatsapp_instance_id', $selectedInstanceId)
+                ->first()
+            : null;
 
         return view('whatsapp.inbox', [
             'contacts' => $contacts,
             'selected' => $selected,
+            'selectedInstanceId' => $selectedInstanceId,
             'messages' => $messages,
             'search' => $search,
             'operatorId' => $operatorId,
             'categoryId' => $categoryId,
             'instanceId' => $instanceId,
             'instances' => $instances,
-            'defaultInstanceId' => $defaultInstanceId ?: ($instances->first()?->id),
+            'defaultInstanceId' => $selectedInstanceId ?: ($instances->first()?->id),
             'operators' => User::query()
                 ->whereIn('role', array_keys(OperatorRole::labels()))
                 ->orderBy('name')
@@ -247,50 +286,99 @@ class WhatsAppInboxController extends Controller
                 ->where('is_active', true)
                 ->orderBy('name')
                 ->pluck('name', 'id'),
-            'currentAttendance' => $selected?->whatsappAttendances()
-                ->with('operator:id,name')
-                ->open()
-                ->first(),
+            'currentAttendance' => $currentAttendance,
             'storeRoute' => $selected
-                ? route('web.whatsapp.inbox.store', $selected)
+                ? route('web.whatsapp.inbox.store', ['contact' => $selected, 'instance_id' => $selectedInstanceId])
                 : null,
         ]);
     }
 
-    private function scopedContacts(string $operatorId = '', string $categoryId = '', string $instanceId = ''): Builder
+    /**
+     * One row per (contact, instance) pair, which is the unit of a conversation
+     * in the hybrid model. Managers see every pair; operators only the pairs
+     * that belong to the numbers they own.
+     */
+    private function conversationQuery(User $user): Builder
     {
-        // SoftDeletes excludes deleted messages automatically. The subquery is
-        // deliberately unaliased so the global scope keeps working.
-        $latestMessages = WhatsAppMessage::query()
-            ->select([
-                'whatsapp_messages.contact_id',
-                'whatsapp_messages.body as latest_body',
-                'whatsapp_messages.direction as latest_direction',
-                'whatsapp_messages.status as latest_status',
-                'whatsapp_messages.sent_at as latest_sent_at',
-                'whatsapp_messages.created_at as latest_created_at',
-            ])
-            ->whereRaw('whatsapp_messages.id = (select max(wm2.id) from whatsapp_messages as wm2 '
-                .'where wm2.contact_id = whatsapp_messages.contact_id and wm2.deleted_at is null)');
+        $latest = WhatsAppMessage::query()
+            ->select('contact_id', 'whatsapp_instance_id')
+            ->selectRaw('MAX(id) as latest_message_id')
+            ->whereNotNull('whatsapp_instance_id')
+            ->groupBy('contact_id', 'whatsapp_instance_id');
 
-        $query = Contact::query()
-            ->select('contacts.*')
+        return Contact::query()
+            ->fromSub($latest, 'conversations')
+            ->join('contacts', 'contacts.id', '=', 'conversations.contact_id')
             ->leftJoin('companies', 'companies.id', '=', 'contacts.company_id')
-            ->leftJoinSub($latestMessages, 'latest_message', function ($join): void {
-                $join->on('latest_message.contact_id', '=', 'contacts.id');
-            })
-            ->whereNotNull('contacts.whatsapp')
+            ->join('whatsapp_messages as latest_message', 'latest_message.id', '=', 'conversations.latest_message_id')
+            ->leftJoin('whatsapp_instances as conversation_instance', 'conversation_instance.id', '=', 'conversations.whatsapp_instance_id')
+            ->select([
+                'contacts.*',
+                'conversations.whatsapp_instance_id as conversation_instance_id',
+                'latest_message.body as latest_body',
+                'latest_message.direction as latest_direction',
+                'latest_message.status as latest_status',
+                'latest_message.sent_at as latest_sent_at',
+                'latest_message.created_at as latest_created_at',
+                'conversation_instance.label as conversation_instance_label',
+            ])
             ->with(['company:id,trade_name', 'customerCategory:id,name', 'assignedUser:id,name'])
-            ->when($operatorId !== '', fn (Builder $query) => $query->where('contacts.assigned_user_id', $operatorId))
-            ->when($categoryId !== '', fn (Builder $query) => $query->where('contacts.customer_category_id', $categoryId))
-            ->when($instanceId !== '', fn (Builder $query) => $query->whereHas('whatsappMessages', fn (Builder $q) => $q->where('whatsapp_instance_id', $instanceId)));
+            ->when(
+                ! OperatorRole::canViewAllConversations($user),
+                fn (Builder $query) => $query->whereIn('conversations.whatsapp_instance_id', $this->visibleInstanceIds($user)),
+            );
+    }
 
-        $user = auth()->user();
+    private function resolveInstance(Request $request, Contact $contact, User $user): ?WhatsAppInstance
+    {
+        $instanceId = $this->resolveInstanceId($request, $contact, $user);
 
-        if (! OperatorRole::canViewAllConversations($user)) {
-            $query->where('contacts.assigned_user_id', $user->id);
+        if ($instanceId === null) {
+            return null;
         }
 
-        return $query;
+        return $this->visibleInstanceQuery($user)->whereKey($instanceId)->first();
+    }
+
+    private function resolveInstanceId(Request $request, Contact $contact, User $user): ?int
+    {
+        $visibleIds = $this->visibleInstanceIds($user);
+        $requested = $request->query('instance_id', $request->input('whatsapp_instance_id'));
+
+        if (filled($requested)) {
+            $instanceId = (int) $requested;
+            abort_unless($visibleIds->contains($instanceId), 404);
+
+            return $instanceId;
+        }
+
+        $latest = $contact->whatsappMessages()
+            ->whereIn('whatsapp_instance_id', $visibleIds)
+            ->latest('id')
+            ->value('whatsapp_instance_id');
+
+        if ($latest !== null) {
+            return (int) $latest;
+        }
+
+        // A contact without any conversation is a valid starting point: use
+        // the first number the user owns. A contact that only talks through
+        // numbers owned by others must not be reachable.
+        $hasConversations = $contact->whatsappMessages()->exists();
+
+        return $hasConversations ? null : $visibleIds->first();
+    }
+
+    private function visibleInstanceQuery(User $user): Builder
+    {
+        return WhatsAppInstance::query()
+            ->where('is_active', true)
+            ->visibleTo($user);
+    }
+
+    /** @return Collection<int, int> */
+    private function visibleInstanceIds(User $user): Collection
+    {
+        return $this->visibleInstanceQuery($user)->pluck('id');
     }
 }

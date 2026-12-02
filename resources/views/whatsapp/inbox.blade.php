@@ -6,7 +6,7 @@
     <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
             <h1 class="truncate text-lg font-semibold text-slate-900">WhatsApp</h1>
-            <p class="text-sm text-slate-500">Conversas dos seus contatos</p>
+            <p class="text-sm text-slate-500">Conversas por número de WhatsApp</p>
         </div>
 
         <a href="{{ route('web.whatsapp.history') }}" class="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-2 text-sm font-medium text-indigo-600 shadow-sm ring-1 ring-slate-200 hover:bg-indigo-50">
@@ -69,18 +69,22 @@
                 </div>
             </form>
 
-            <div data-sidebar data-sidebar-url="{{ route('web.whatsapp.inbox.sidebar') }}" data-selected-id="{{ $selected?->id ?? 0 }}" data-q="{{ $search }}" data-operator-id="{{ $operatorId }}" data-category-id="{{ $categoryId }}" data-instance-id="{{ $instanceId }}">
-                @include('whatsapp._sidebar_list', ['contacts' => $contacts, 'selected' => $selected])
+            <div data-sidebar data-sidebar-url="{{ route('web.whatsapp.inbox.sidebar') }}" data-selected-id="{{ $selected?->id ?? 0 }}" data-selected-instance-id="{{ $selectedInstanceId ?? 0 }}" data-q="{{ $search }}" data-operator-id="{{ $operatorId }}" data-category-id="{{ $categoryId }}" data-instance-id="{{ $instanceId }}">
+                @include('whatsapp._sidebar_list', ['contacts' => $contacts, 'selected' => $selected, 'selectedInstanceId' => $selectedInstanceId])
             </div>
         </section>
 
         <section class="flex h-[75vh] min-h-[32rem] flex-col overflow-hidden rounded-2xl bg-white shadow-xl shadow-slate-900/5 ring-1 ring-slate-200/80">
             @if ($selected)
+                @php($selectedInstance = $instances->firstWhere('id', $selectedInstanceId))
                 <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-6">
                     <div class="min-w-0">
                         <h2 class="truncate text-base font-semibold text-slate-900">{{ $selected->name }}</h2>
                         <p class="truncate text-xs text-slate-500">
                             {{ $selected->whatsapp }}
+                            @if ($selectedInstance)
+                                · via {{ $selectedInstance->label }}
+                            @endif
                             @if ($selected->company)
                                 · {{ $selected->company->trade_name }}
                             @endif
@@ -106,8 +110,8 @@
                             @unless ($currentAttendance && $currentAttendance->operator_id === auth()->id())
                                 <form method="POST" action="{{ route('web.whatsapp.inbox.assume', $selected) }}">
                                     @csrf
-                                    @if ($defaultInstanceId)
-                                        <input type="hidden" name="whatsapp_instance_id" value="{{ $defaultInstanceId }}">
+                                    @if ($selectedInstanceId)
+                                        <input type="hidden" name="whatsapp_instance_id" value="{{ $selectedInstanceId }}">
                                     @endif
                                     <button type="submit" class="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500">
                                         Assumir atendimento
@@ -132,7 +136,7 @@
                         'storeRoute' => $storeRoute,
                         'instances' => $instances,
                         'defaultInstanceId' => $defaultInstanceId,
-                        'instanceId' => $instanceId,
+                        'instanceId' => $selectedInstanceId,
                     ])
                 </div>
             @else
@@ -166,6 +170,7 @@
                     url.searchParams.set('customer_category_id', sidebar.dataset.categoryId || '');
                     url.searchParams.set('instance_id', sidebar.dataset.instanceId || '');
                     url.searchParams.set('selected_id', sidebar.dataset.selectedId || '0');
+                    url.searchParams.set('selected_instance_id', sidebar.dataset.selectedInstanceId || '0');
                     const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-Skip-Loading': '1' }, credentials: 'same-origin' });
                     if (res.status === 401 || res.status === 419) { window.location.reload(); return; }
                     if (!res.ok) return;

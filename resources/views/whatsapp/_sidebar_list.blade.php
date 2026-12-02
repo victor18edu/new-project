@@ -1,10 +1,12 @@
 ﻿            <ul class="divide-y divide-slate-100">
                 @forelse ($contacts as $item)
+                    @php($isSelected = $selected?->id === $item->id
+                        && (int) ($selectedInstanceId ?? 0) === (int) ($item->conversation_instance_id ?? 0))
                     <li>
-                        <a href="{{ route('web.whatsapp.inbox.contact', $item) }}" @class([
+                        <a href="{{ route('web.whatsapp.inbox.contact', ['contact' => $item, 'instance_id' => $item->conversation_instance_id]) }}" @class([
                             'block px-4 py-3 transition',
-                            'bg-emerald-50' => $selected?->id === $item->id,
-                            'hover:bg-slate-50' => $selected?->id !== $item->id,
+                            'bg-emerald-50' => $isSelected,
+                            'hover:bg-slate-50' => ! $isSelected,
                         ])>
                             <div class="flex items-start gap-3">
                                 <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700">
@@ -20,6 +22,10 @@
                                     </div>
 
                                     <p class="truncate text-xs text-slate-500">
+                                        @if ($item->conversation_instance_label)
+                                            <span class="font-medium text-indigo-600">{{ $item->conversation_instance_label }}</span>
+                                            ·
+                                        @endif
                                         {{ $item->company?->trade_name ?? 'Sem empresa' }}
                                         @if ($item->customerCategory)
                                             · {{ $item->customerCategory->name }}

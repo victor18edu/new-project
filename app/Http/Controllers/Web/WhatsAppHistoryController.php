@@ -49,8 +49,20 @@ class WhatsAppHistoryController extends Controller
             ->when($from !== '', fn (Builder $query) => $query->whereDate('started_at', '>=', $from))
             ->when($to !== '', fn (Builder $query) => $query->whereDate('started_at', '<=', $to));
 
+        $visibleIds = WhatsAppInstance::query()
+            ->where('is_active', true)
+            ->visibleTo($request->user())
+            ->pluck('id');
+
         if (! OperatorRole::canViewAllConversations($request->user())) {
-            $query->where('operator_id', $request->user()->id);
+            $query->where(function (Builder $query) use ($request, $visibleIds): void {
+                $query->where('operator_id', $request->user()->id)
+                    ->orWhereIn('whatsapp_instance_id', $visibleIds);
+            });
+        }
+
+        if ($instanceId !== '') {
+            abort_unless($visibleIds->contains((int) $instanceId), 404);
         }
 
         $attendances = $query->orderByDesc('started_at')
@@ -65,8 +77,14 @@ class WhatsAppHistoryController extends Controller
             ->with(['contact:id,name', 'deleter:id,name']);
 
         if (! OperatorRole::canViewAllConversations($request->user())) {
-            $revisions->whereHas('message', fn (Builder $query) => $query->where('user_id', $request->user()->id));
-            $deletedMessages->where('user_id', $request->user()->id);
+            $revisions->whereHas('message', function (Builder $query) use ($request, $visibleIds): void {
+                $query->whereIn('whatsapp_instance_id', $visibleIds)
+                    ->orWhere('user_id', $request->user()->id);
+            });
+            $deletedMessages->where(function (Builder $query) use ($request, $visibleIds): void {
+                $query->whereIn('whatsapp_instance_id', $visibleIds)
+                    ->orWhere('user_id', $request->user()->id);
+            });
         }
 
         return view('whatsapp.history', [
@@ -82,7 +100,11 @@ class WhatsAppHistoryController extends Controller
                 ->where('is_active', true)
                 ->orderBy('name')
                 ->pluck('name', 'id'),
-            'instances' => WhatsAppInstance::query()->where('is_active', true)->orderBy('label')->get(['id', 'label']),
+            'instances' => WhatsAppInstance::query()
+                ->where('is_active', true)
+                ->visibleTo($request->user())
+                ->orderBy('label')
+                ->get(['id', 'label']),
             'filters' => [
                 'q' => $search,
                 'operator_id' => $operatorId,

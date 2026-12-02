@@ -30,6 +30,8 @@ Route::middleware([
         ->name('web.whatsapp.connection.qr');
     Route::post('whatsapp/conexao/{instance}/configure', [WhatsAppConnectionController::class, 'configure'])
         ->name('web.whatsapp.connection.configure');
+    Route::post('whatsapp/conexao/{instance}/responsavel', [WhatsAppConnectionController::class, 'updateOwner'])
+        ->name('web.whatsapp.connection.owner');
 
     Route::get('whatsapp', [WhatsAppInboxController::class, 'index'])
         ->name('web.whatsapp.inbox');

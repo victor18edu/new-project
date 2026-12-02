@@ -8,6 +8,7 @@ use App\Jobs\SendWhatsAppMessageJob;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\User;
+use App\Models\WhatsAppInstance;
 use App\Models\WhatsAppMessage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
@@ -24,6 +25,12 @@ class SendWhatsAppMessageTest extends TestCase
         Bus::fake();
 
         $user = User::factory()->create();
+        $instance = WhatsAppInstance::create([
+            'name' => 'numero-do-vendedor',
+            'label' => 'Número do vendedor',
+            'owner_id' => $user->id,
+            'is_active' => true,
+        ]);
         $contact = Contact::create([
             'name' => 'Cliente Teste',
             'company_id' => Company::factory()->create()->id,
@@ -37,6 +44,7 @@ class SendWhatsAppMessageTest extends TestCase
         $this->assertSame('Olá', $message->body);
         $this->assertSame($user->id, $message->user_id);
         $this->assertSame($contact->id, $message->contact_id);
+        $this->assertSame($instance->id, $message->whatsapp_instance_id);
 
         Bus::assertDispatched(SendWhatsAppMessageJob::class, fn (SendWhatsAppMessageJob $job): bool => $job->messageId === $message->id);
     }

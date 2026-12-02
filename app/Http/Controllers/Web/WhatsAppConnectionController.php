@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Web;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Models\WhatsAppInstance;
 use App\Services\WhatsApp\EvolutionApiClient;
+use App\Support\OperatorRole;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -12,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Throwable;
 
@@ -23,12 +26,17 @@ class WhatsAppConnectionController extends Controller
     {
         Gate::authorize('manage-whatsapp-connection');
 
-        $instances = WhatsAppInstance::query()->orderBy('id')->get();
+        $instances = WhatsAppInstance::query()->with('owner:id,name')->orderBy('id')->get();
         $mapped = $instances->map(fn (WhatsAppInstance $instance): array => $this->connectionData($instance))->values();
         $default = $mapped->first();
 
         return view('whatsapp.connection', [
             'instances' => $mapped->all(),
+            'owners' => User::query()
+                ->whereIn('role', array_keys(OperatorRole::labels()))
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get(['id', 'name', 'role']),
             // Legacy view vars kept for backward compatibility.
             'state' => $default['state'] ?? 'not_found',
             'qr' => $default['qr'] ?? null,
@@ -43,6 +51,10 @@ class WhatsAppConnectionController extends Controller
         // Legacy: POST without label configures the default instance.
         if (! $request->filled('label') && ! $request->filled('name')) {
             $instance = $this->resolveOrCreateDefaultInstance();
+
+            if ($instance->owner_id === null) {
+                $instance->forceFill(['owner_id' => $request->user()->id])->save();
+            }
 
             try {
                 $this->ensureConfigured($instance);
@@ -60,6 +72,14 @@ class WhatsAppConnectionController extends Controller
         $validated = $request->validate([
             'label' => ['required', 'string', 'max:150'],
             'name' => ['nullable', 'string', 'max:191', 'regex:/^[a-z0-9][a-z0-9_-]*$/', 'unique:whatsapp_instances,name'],
+            'owner_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('users', 'id')
+                    ->whereIn('role', array_keys(OperatorRole::labels()))
+                    ->where('is_active', true)
+                    ->whereNull('deleted_at'),
+            ],
         ], [
             'label.required' => 'Informe um nome para a instância.',
             'name.regex' => 'O identificador deve usar apenas letras minúsculas, números, hífen ou underscore.',
@@ -76,6 +96,7 @@ class WhatsAppConnectionController extends Controller
         $instance = WhatsAppInstance::create([
             'name' => $name,
             'label' => $validated['label'],
+            'owner_id' => $validated['owner_id'] ?? null,
             'is_active' => true,
         ]);
 
@@ -90,6 +111,27 @@ class WhatsAppConnectionController extends Controller
 
         return redirect()->route('web.whatsapp.connection')
             ->with('status', 'Instância criada e configurada. Escaneie o QR Code se necessário.');
+    }
+
+    public function updateOwner(Request $request, WhatsAppInstance $instance): RedirectResponse
+    {
+        Gate::authorize('manage-whatsapp-connection');
+
+        $validated = $request->validate([
+            'owner_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('users', 'id')
+                    ->whereIn('role', array_keys(OperatorRole::labels()))
+                    ->where('is_active', true)
+                    ->whereNull('deleted_at'),
+            ],
+        ]);
+
+        $instance->forceFill(['owner_id' => $validated['owner_id'] ?? null])->save();
+
+        return redirect()->route('web.whatsapp.connection')
+            ->with('status', 'Responsável pelo número atualizado.');
     }
 
     public function configure(WhatsAppInstance $instance): RedirectResponse
@@ -122,7 +164,7 @@ class WhatsAppConnectionController extends Controller
     }
 
     /**
-     * @return array{id: int, name: string, label: string, phone_number: string|null, is_active: bool, state: string, qr: string|null}
+     * @return array{id: int, name: string, label: string, phone_number: string|null, is_active: bool, owner_id: int|null, owner_name: string|null, state: string, qr: string|null}
      */
     private function connectionData(WhatsAppInstance $instance): array
     {
@@ -141,6 +183,8 @@ class WhatsAppConnectionController extends Controller
                 'label' => $instance->label,
                 'phone_number' => $instance->phone_number,
                 'is_active' => $instance->is_active,
+                'owner_id' => $instance->owner_id,
+                'owner_name' => $instance->owner?->name,
                 'state' => $state,
                 'qr' => $qr,
             ];
@@ -153,6 +197,8 @@ class WhatsAppConnectionController extends Controller
                 'label' => $instance->label,
                 'phone_number' => $instance->phone_number,
                 'is_active' => $instance->is_active,
+                'owner_id' => $instance->owner_id,
+                'owner_name' => $instance->owner?->name,
                 'state' => 'error',
                 'qr' => null,
             ];
