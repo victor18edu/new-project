@@ -5,6 +5,7 @@
 .env.production
 .env.*.local
 .env.vercel-import
+.vercel/
 .phpactor.json
 .phpunit.result.cache
 /.codex
