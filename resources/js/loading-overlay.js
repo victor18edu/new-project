@@ -3,8 +3,10 @@ const ROOT_SELECTOR = '[data-loading-root]';
 const NAVIGATION_KEY = 'app:loading-navigation';
 const SKIP_HEADER = 'X-Skip-Loading';
 const NAVIGATION_TTL_MS = 15_000;
-const SHOW_DELAY_MS = 120;
-const MIN_VISIBLE_MS = 250;
+// Só cobre a tela quando a navegação realmente demora. Navegações rápidas
+// passam sem o overlay piscando por cima do conteúdo.
+const SHOW_DELAY_MS = 400;
+const MIN_VISIBLE_MS = 100;
 
 let overlay = null;
 let roots = [];
@@ -228,7 +230,7 @@ function isSkippableAnchor(anchor, event) {
 
 function markNavigation() {
     writeNavigationFlag();
-    begin({ immediate: true });
+    begin();
 }
 
 function interceptNavigation() {
@@ -263,8 +265,11 @@ function restoreNavigation() {
     if (!flag) return;
 
     const startedAt = Number(flag);
+    const elapsed = Date.now() - startedAt;
 
-    if (!startedAt || Date.now() - startedAt > NAVIGATION_TTL_MS) return;
+    // Navegação rápida: o overlay nunca chegou a aparecer, então não o
+    // reidrata na página nova (evita o "flash" de carregamento).
+    if (!startedAt || elapsed > NAVIGATION_TTL_MS || elapsed < SHOW_DELAY_MS) return;
 
     activeCount += 1;
     shownAt = Date.now();

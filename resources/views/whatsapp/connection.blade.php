@@ -59,14 +59,21 @@
                 <section x-data="{
                         state: @js($instance['state']),
                         qr: @js($instance['qr']),
+                        refreshing: false,
+                        timer: null,
                         async refresh() {
+                            if (this.refreshing || document.visibilityState !== 'visible') return;
+                            this.refreshing = true;
                             try {
                                 const response = await fetch(@js(route('web.whatsapp.connection.qr', ['instance' => $instance['id']])), { headers: { 'X-Skip-Loading': '1', 'Accept': 'application/json' } });
                                 if (response.ok) { const data = await response.json(); this.state = data.state; this.qr = data.qr; }
                             } catch (e) {}
-                        }
+                            finally { this.refreshing = false; }
+                        },
+                        start() { if (!this.timer) this.timer = setInterval(() => this.refresh(), 15000); },
+                        stop() { if (this.timer) { clearInterval(this.timer); this.timer = null; } }
                     }"
-                    x-init="setInterval(() => refresh(), 5000)"
+                    x-init="start(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { refresh(); start(); } else { stop(); } })"
                     class="rounded-2xl bg-white p-5 shadow-xl shadow-slate-900/5 ring-1 ring-slate-200/80">
                     <div class="flex items-start justify-between gap-3">
                         <div class="min-w-0">
