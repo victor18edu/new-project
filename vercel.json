@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["gru1"],
   "services": {
     "app": {
       "root": ".",
@@ -16,7 +17,7 @@
       "root": ".",
       "entrypoint": "Dockerfile.vercel",
       "command": ["php", "artisan", "queue:work", "--tries=3", "--sleep=3", "--queue=default"],
-      "instances": { "iad1": 1 },
+      "instances": { "gru1": 1 },
       "resources": { "requests": { "memory": "1Gi" } },
       "terminationGracePeriodSeconds": 30
     }
