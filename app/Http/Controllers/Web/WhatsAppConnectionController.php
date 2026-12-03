@@ -11,6 +11,7 @@ use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -27,11 +28,11 @@ class WhatsAppConnectionController extends Controller
         Gate::authorize('manage-whatsapp-connection');
 
         $instances = WhatsAppInstance::query()->with('owner:id,name')->orderBy('id')->get();
-        $mapped = $instances->map(fn (WhatsAppInstance $instance): array => $this->connectionData($instance))->values();
-        $default = $mapped->first();
+        $mapped = $this->connectionDataFor($instances);
+        $default = $mapped[0] ?? null;
 
         return view('whatsapp.connection', [
-            'instances' => $mapped->all(),
+            'instances' => $mapped,
             'owners' => User::query()
                 ->whereIn('role', array_keys(OperatorRole::labels()))
                 ->where('is_active', true)
@@ -168,41 +169,83 @@ class WhatsAppConnectionController extends Controller
      */
     private function connectionData(WhatsAppInstance $instance): array
     {
-        try {
-            $state = $this->client->instanceState($instance->name);
-            $state ??= 'not_found';
-            $qr = $state === 'open' ? null : $this->client->qrCode($instance->name);
+        return $this->connectionDataFor(collect([$instance]))[0];
+    }
 
-            if ($instance->status !== $state) {
-                $instance->forceFill(['status' => $state])->save();
-            }
-
-            return [
-                'id' => $instance->id,
-                'name' => $instance->name,
-                'label' => $instance->label,
-                'phone_number' => $instance->phone_number,
-                'is_active' => $instance->is_active,
-                'owner_id' => $instance->owner_id,
-                'owner_name' => $instance->owner?->name,
-                'state' => $state,
-                'qr' => $qr,
-            ];
-        } catch (Throwable $exception) {
-            $this->logFailure('Falha ao consultar o status do WhatsApp.', $exception, $instance);
-
-            return [
-                'id' => $instance->id,
-                'name' => $instance->name,
-                'label' => $instance->label,
-                'phone_number' => $instance->phone_number,
-                'is_active' => $instance->is_active,
-                'owner_id' => $instance->owner_id,
-                'owner_name' => $instance->owner?->name,
-                'state' => 'error',
-                'qr' => null,
-            ];
+    /**
+     * @param  Collection<int, WhatsAppInstance>  $instances
+     * @return list<array{id: int, name: string, label: string, phone_number: string|null, is_active: bool, owner_id: int|null, owner_name: string|null, state: string, qr: string|null}>
+     */
+    private function connectionDataFor(Collection $instances): array
+    {
+        if ($instances->isEmpty()) {
+            return [];
         }
+
+        $states = $this->client->instanceStates($instances->pluck('name')->all());
+
+        $qrCandidates = $instances
+            ->filter(function (WhatsAppInstance $instance) use ($states): bool {
+                $state = $states[$instance->name] ?? null;
+
+                return $state !== null
+                    && $state['error'] === null
+                    && $state['state'] !== 'open';
+            })
+            ->pluck('name')
+            ->all();
+
+        $qrCodes = $qrCandidates === [] ? [] : $this->client->qrCodes($qrCandidates);
+
+        return $instances
+            ->map(function (WhatsAppInstance $instance) use ($states, $qrCodes): array {
+                $state = $states[$instance->name] ?? ['state' => null, 'error' => null];
+                $qr = $qrCodes[$instance->name] ?? ['qr' => null, 'error' => null];
+
+                if ($state['error'] !== null) {
+                    $this->logFailure('Falha ao consultar o status do WhatsApp.', $state['error'], $instance);
+
+                    return $this->connectionPayload($instance, 'error', null);
+                }
+
+                if ($qr['error'] !== null) {
+                    $this->logFailure('Falha ao consultar o QR Code do WhatsApp.', $qr['error'], $instance);
+
+                    return $this->connectionPayload($instance, 'error', null);
+                }
+
+                $stateValue = $state['state'] ?? 'not_found';
+
+                if ($instance->status !== $stateValue) {
+                    $instance->forceFill(['status' => $stateValue])->save();
+                }
+
+                return $this->connectionPayload(
+                    $instance,
+                    $stateValue,
+                    $stateValue === 'open' ? null : $qr['qr'],
+                );
+            })
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @return array{id: int, name: string, label: string, phone_number: string|null, is_active: bool, owner_id: int|null, owner_name: string|null, state: string, qr: string|null}
+     */
+    private function connectionPayload(WhatsAppInstance $instance, string $state, ?string $qr): array
+    {
+        return [
+            'id' => $instance->id,
+            'name' => $instance->name,
+            'label' => $instance->label,
+            'phone_number' => $instance->phone_number,
+            'is_active' => $instance->is_active,
+            'owner_id' => $instance->owner_id,
+            'owner_name' => $instance->owner?->name,
+            'state' => $state,
+            'qr' => $qr,
+        ];
     }
 
     private function ensureConfigured(WhatsAppInstance $instance): void

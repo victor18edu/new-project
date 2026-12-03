@@ -3,8 +3,12 @@
 namespace App\Services\WhatsApp;
 
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
+use Throwable;
 
 class EvolutionApiClient
 {
@@ -21,6 +25,40 @@ class EvolutionApiClient
         $state = $response->throw()->json('instance.state');
 
         return is_string($state) && $state !== '' ? $state : null;
+    }
+
+    /**
+     * Consulta o estado de várias instâncias em paralelo.
+     *
+     * @param  iterable<int, string>  $instances
+     * @return array<string, array{state: string|null, error: Throwable|null}>
+     */
+    public function instanceStates(iterable $instances): array
+    {
+        $names = $this->uniqueInstanceNames($instances);
+
+        if ($names === []) {
+            return [];
+        }
+
+        try {
+            $responses = $this->request()->pool(function (Pool $pool) use ($names): void {
+                foreach ($names as $name) {
+                    $this->configure($pool->as($name))
+                        ->get($this->path("instance/connectionState/{$name}"));
+                }
+            });
+        } catch (Throwable $exception) {
+            return array_fill_keys($names, ['state' => null, 'error' => $exception]);
+        }
+
+        $states = [];
+
+        foreach ($names as $name) {
+            $states[$name] = $this->stateResult($responses[$name] ?? null);
+        }
+
+        return $states;
     }
 
     public function createInstance(string $instance): void
@@ -47,6 +85,40 @@ class EvolutionApiClient
         }
 
         return $qr;
+    }
+
+    /**
+     * Consulta o QR Code de várias instâncias em paralelo.
+     *
+     * @param  iterable<int, string>  $instances
+     * @return array<string, array{qr: string|null, error: Throwable|null}>
+     */
+    public function qrCodes(iterable $instances): array
+    {
+        $names = $this->uniqueInstanceNames($instances);
+
+        if ($names === []) {
+            return [];
+        }
+
+        try {
+            $responses = $this->request()->pool(function (Pool $pool) use ($names): void {
+                foreach ($names as $name) {
+                    $this->configure($pool->as($name))
+                        ->get($this->path("instance/connect/{$name}"));
+                }
+            });
+        } catch (Throwable $exception) {
+            return array_fill_keys($names, ['qr' => null, 'error' => $exception]);
+        }
+
+        $codes = [];
+
+        foreach ($names as $name) {
+            $codes[$name] = $this->qrResult($responses[$name] ?? null);
+        }
+
+        return $codes;
     }
 
     public function configureWebhook(string $instance): void
@@ -105,6 +177,11 @@ class EvolutionApiClient
 
     private function request(): PendingRequest
     {
+        return $this->configure(Http::createPendingRequest());
+    }
+
+    private function configure(PendingRequest $request): PendingRequest
+    {
         $url = config('services.evolution.url');
         $apiKey = config('services.evolution.api_key');
 
@@ -112,11 +189,89 @@ class EvolutionApiClient
             throw new RuntimeException('Evolution API não está configurada.');
         }
 
-        return Http::baseUrl((string) $url)
+        return $request
+            ->baseUrl((string) $url)
             ->withHeaders(['apikey' => (string) $apiKey])
             ->withOptions(['verify' => config('services.evolution.verify', true)])
             ->connectTimeout(3)
             ->timeout(self::TIMEOUT);
+    }
+
+    /**
+     * @param  iterable<int, string>  $instances
+     * @return list<string>
+     */
+    private function uniqueInstanceNames(iterable $instances): array
+    {
+        $names = [];
+
+        foreach ($instances as $instance) {
+            $name = $this->instanceName((string) $instance);
+
+            if (! in_array($name, $names, true)) {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * @return array{state: string|null, error: Throwable|null}
+     */
+    private function stateResult(Response|Throwable|null $response): array
+    {
+        if ($response === null) {
+            return ['state' => null, 'error' => new RuntimeException('A Evolution não retornou o estado da instância.')];
+        }
+
+        if ($response instanceof Throwable) {
+            return ['state' => null, 'error' => $response];
+        }
+
+        if ($response->notFound()) {
+            return ['state' => null, 'error' => null];
+        }
+
+        if ($response->failed()) {
+            return ['state' => null, 'error' => new RequestException($response)];
+        }
+
+        $state = $response->json('instance.state');
+
+        return [
+            'state' => is_string($state) && $state !== '' ? $state : null,
+            'error' => null,
+        ];
+    }
+
+    /**
+     * @return array{qr: string|null, error: Throwable|null}
+     */
+    private function qrResult(Response|Throwable|null $response): array
+    {
+        if ($response === null) {
+            return ['qr' => null, 'error' => new RuntimeException('A Evolution não retornou o QR Code da instância.')];
+        }
+
+        if ($response instanceof Throwable) {
+            return ['qr' => null, 'error' => $response];
+        }
+
+        if ($response->notFound()) {
+            return ['qr' => null, 'error' => null];
+        }
+
+        if ($response->failed()) {
+            return ['qr' => null, 'error' => new RequestException($response)];
+        }
+
+        $qr = $response->json('base64');
+
+        return [
+            'qr' => is_string($qr) && str_starts_with($qr, 'data:image/png;base64,') ? $qr : null,
+            'error' => null,
+        ];
     }
 
     private function path(string $path): string

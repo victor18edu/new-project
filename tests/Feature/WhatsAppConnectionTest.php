@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Models\WhatsAppInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -71,6 +72,36 @@ class WhatsAppConnectionTest extends TestCase
             ->assertViewHas('qr', null);
 
         Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/instance/connect/'));
+    }
+
+    public function test_admin_sees_status_for_multiple_instances(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'connecting']]),
+            'evolution.test/instance/connect/crm' => Http::response(['base64' => 'data:image/png;base64,QUJD']),
+            'evolution.test/instance/connectionState/comercial' => Http::response(['instance' => ['state' => 'open']]),
+        ]);
+
+        WhatsAppInstance::create([
+            'name' => 'comercial',
+            'label' => 'Comercial',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->get(route('web.whatsapp.connection'))
+            ->assertOk()
+            ->assertSee('QUJD', false)
+            ->assertViewHas('instances', function (array $instances): bool {
+                return count($instances) === 2
+                    && $instances[0]['state'] === 'connecting'
+                    && $instances[0]['qr'] === 'data:image/png;base64,QUJD'
+                    && $instances[1]['state'] === 'open'
+                    && $instances[1]['qr'] === null;
+            });
+
+        Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/instance/connect/comercial'));
     }
 
     public function test_admin_can_create_instance_and_configure_webhook(): void
