@@ -23,6 +23,9 @@ use Illuminate\View\View;
 
 class WhatsAppInboxController extends Controller
 {
+    /** @var Collection<int, int>|null */
+    private ?Collection $cachedVisibleInstanceIds = null;
+
     public function index(Request $request): View
     {
         return $this->renderInbox($request);
@@ -379,6 +382,6 @@ class WhatsAppInboxController extends Controller
     /** @return Collection<int, int> */
     private function visibleInstanceIds(User $user): Collection
     {
-        return $this->visibleInstanceQuery($user)->pluck('id');
+        return $this->cachedVisibleInstanceIds ??= $this->visibleInstanceQuery($user)->pluck('id');
     }
 }

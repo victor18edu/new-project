@@ -177,7 +177,6 @@
                     if (document.visibilityState === 'visible') { poll(); start(); }
                     else stop();
                 });
-                window.addEventListener('focus', () => { if (document.visibilityState === 'visible') poll(); });
 
                 start();
                 setTimeout(poll, 1500);
