@@ -5,19 +5,31 @@ namespace App\Http\Controllers\Web;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Support\CrmResources;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
 
 class DashboardController extends Controller
 {
+    private const COUNTS_CACHE_KEY = 'crm:dashboard:counts';
+
+    private const COUNTS_CACHE_SECONDS = 60;
+
     public function __invoke(): View
     {
+        // Os contadores mudam pouco e antes custavam um COUNT por recurso.
+        $counts = Cache::remember(
+            self::COUNTS_CACHE_KEY,
+            self::COUNTS_CACHE_SECONDS,
+            fn (): array => $this->counts(),
+        );
+
         $groups = [];
 
         $groups['Geral'] = [[
             'label' => 'Usuários',
             'description' => 'Gerencie usuários e permissões de acesso.',
             'route' => route('web.users.index'),
-            'count' => User::count(),
+            'count' => $counts['users'] ?? 0,
         ]];
 
         foreach (CrmResources::grouped() as $group => $definitions) {
@@ -26,11 +38,25 @@ class DashboardController extends Controller
                     'label' => $definition->label,
                     'description' => 'Cadastre e gerencie '.mb_strtolower($definition->label).'.',
                     'route' => route($definition->indexRoute()),
-                    'count' => $definition->modelClass::count(),
+                    'count' => $counts[$definition->key] ?? 0,
                 ];
             }
         }
 
         return view('dashboard', ['groups' => $groups]);
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function counts(): array
+    {
+        $counts = ['users' => User::count()];
+
+        foreach (CrmResources::all() as $key => $definition) {
+            $counts[$key] = $definition->modelClass::count();
+        }
+
+        return $counts;
     }
 }
