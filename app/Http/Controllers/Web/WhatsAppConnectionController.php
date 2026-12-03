@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Web;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\ConfigureWhatsAppInstanceJob;
 use App\Models\User;
 use App\Models\WhatsAppInstance;
 use App\Services\WhatsApp\EvolutionApiClient;
@@ -58,16 +59,16 @@ class WhatsAppConnectionController extends Controller
             }
 
             try {
-                $this->ensureConfigured($instance);
+                $this->dispatchConfigure($instance);
             } catch (Throwable $exception) {
-                $this->logFailure('Falha ao configurar a conexão do WhatsApp.', $exception, $instance);
+                $this->logFailure('Falha ao iniciar a configuração da conexão do WhatsApp.', $exception, $instance);
 
                 return redirect()->route('web.whatsapp.connection')
-                    ->with('error', 'Não foi possível configurar a conexão. Verifique os logs e tente novamente.');
+                    ->with('error', 'Não foi possível iniciar a configuração da conexão. Verifique os logs e tente novamente.');
             }
 
             return redirect()->route('web.whatsapp.connection')
-                ->with('status', 'Instância e webhook configurados. Escaneie o QR Code se necessário.');
+                ->with('status', 'Configuração iniciada. O status do WhatsApp atualiza automaticamente.');
         }
 
         $validated = $request->validate([
@@ -102,16 +103,16 @@ class WhatsAppConnectionController extends Controller
         ]);
 
         try {
-            $this->ensureConfigured($instance);
+            $this->dispatchConfigure($instance);
         } catch (Throwable $exception) {
-            $this->logFailure('Falha ao configurar a conexão do WhatsApp.', $exception, $instance);
+            $this->logFailure('Falha ao iniciar a configuração da conexão do WhatsApp.', $exception, $instance);
 
             return redirect()->route('web.whatsapp.connection')
-                ->with('error', 'Instância criada, mas não foi possível configurar na Evolution. Verifique os logs e tente novamente.');
+                ->with('error', 'Instância criada, mas não foi possível iniciar a configuração na Evolution. Verifique os logs e tente novamente.');
         }
 
         return redirect()->route('web.whatsapp.connection')
-            ->with('status', 'Instância criada e configurada. Escaneie o QR Code se necessário.');
+            ->with('status', 'Instância criada. A configuração está sendo concluída; o status atualiza automaticamente.');
     }
 
     public function updateOwner(Request $request, WhatsAppInstance $instance): RedirectResponse
@@ -140,16 +141,16 @@ class WhatsAppConnectionController extends Controller
         Gate::authorize('manage-whatsapp-connection');
 
         try {
-            $this->ensureConfigured($instance);
+            $this->dispatchConfigure($instance);
         } catch (Throwable $exception) {
-            $this->logFailure('Falha ao configurar a conexão do WhatsApp.', $exception, $instance);
+            $this->logFailure('Falha ao iniciar a configuração da conexão do WhatsApp.', $exception, $instance);
 
             return redirect()->route('web.whatsapp.connection')
-                ->with('error', 'Não foi possível configurar a instância. Verifique os logs e tente novamente.');
+                ->with('error', 'Não foi possível iniciar a configuração da instância. Verifique os logs e tente novamente.');
         }
 
         return redirect()->route('web.whatsapp.connection')
-            ->with('status', 'Instância configurada. Escaneie o QR Code se necessário.');
+            ->with('status', 'Configuração iniciada. O status atualiza automaticamente.');
     }
 
     public function qr(?WhatsAppInstance $instance = null): JsonResponse
@@ -248,13 +249,13 @@ class WhatsAppConnectionController extends Controller
         ];
     }
 
-    private function ensureConfigured(WhatsAppInstance $instance): void
+    /**
+     * A configuração na Evolution é feita pelo worker para não bloquear a tela.
+     * Com a fila síncrona (testes) a exceção sobe e o erro é tratado aqui.
+     */
+    private function dispatchConfigure(WhatsAppInstance $instance): void
     {
-        if ($this->client->instanceState($instance->name) === null) {
-            $this->client->createInstance($instance->name);
-        }
-
-        $this->client->configureWebhook($instance->name);
+        ConfigureWhatsAppInstanceJob::dispatch($instance->id);
     }
 
     private function resolveOrCreateDefaultInstance(): WhatsAppInstance

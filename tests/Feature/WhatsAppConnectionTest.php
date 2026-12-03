@@ -2,11 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\ConfigureWhatsAppInstanceJob;
 use App\Models\User;
 use App\Models\WhatsAppInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class WhatsAppConnectionTest extends TestCase
@@ -116,7 +118,7 @@ class WhatsAppConnectionTest extends TestCase
         $this->actingAs(User::factory()->create(['role' => 'admin']))
             ->post(route('web.whatsapp.connection.store'))
             ->assertRedirect(route('web.whatsapp.connection'))
-            ->assertSessionHas('status', 'Instância e webhook configurados. Escaneie o QR Code se necessário.');
+            ->assertSessionHas('status', 'Configuração iniciada. O status do WhatsApp atualiza automaticamente.');
 
         Http::assertSent(function (Request $request): bool {
             return $request->url() === 'http://evolution.test/instance/create'
@@ -138,6 +140,42 @@ class WhatsAppConnectionTest extends TestCase
                 ]
                 && $request['webhook']['headers']['X-Evolution-Token'] === 'webhook-token';
         });
+    }
+
+    public function test_creating_instance_dispatches_configuration_job(): void
+    {
+        Queue::fake();
+        Http::preventStrayRequests();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->post(route('web.whatsapp.connection.store'), ['label' => 'Comercial'])
+            ->assertRedirect(route('web.whatsapp.connection'))
+            ->assertSessionHas('status', 'Instância criada. A configuração está sendo concluída; o status atualiza automaticamente.');
+
+        $instance = WhatsAppInstance::query()->where('name', 'comercial')->firstOrFail();
+
+        Queue::assertPushed(
+            ConfigureWhatsAppInstanceJob::class,
+            fn (ConfigureWhatsAppInstanceJob $job): bool => $job->instanceId === $instance->id,
+        );
+    }
+
+    public function test_configure_button_dispatches_configuration_job(): void
+    {
+        Queue::fake();
+        Http::preventStrayRequests();
+
+        $instance = WhatsAppInstance::query()->where('name', 'crm')->firstOrFail();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->post(route('web.whatsapp.connection.configure', ['instance' => $instance]))
+            ->assertRedirect(route('web.whatsapp.connection'))
+            ->assertSessionHas('status', 'Configuração iniciada. O status atualiza automaticamente.');
+
+        Queue::assertPushed(
+            ConfigureWhatsAppInstanceJob::class,
+            fn (ConfigureWhatsAppInstanceJob $job): bool => $job->instanceId === $instance->id,
+        );
     }
 
     public function test_existing_instance_is_not_created_again(): void
