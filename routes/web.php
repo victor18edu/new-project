@@ -32,6 +32,10 @@ Route::middleware([
         ->name('web.whatsapp.connection.configure');
     Route::post('whatsapp/conexao/{instance}/responsavel', [WhatsAppConnectionController::class, 'updateOwner'])
         ->name('web.whatsapp.connection.owner');
+    Route::post('whatsapp/conexao/{instance}/desconectar', [WhatsAppConnectionController::class, 'disconnect'])
+        ->name('web.whatsapp.connection.disconnect');
+    Route::delete('whatsapp/conexao/{instance}', [WhatsAppConnectionController::class, 'destroy'])
+        ->name('web.whatsapp.connection.destroy');
 
     Route::get('whatsapp', [WhatsAppInboxController::class, 'index'])
         ->name('web.whatsapp.inbox');

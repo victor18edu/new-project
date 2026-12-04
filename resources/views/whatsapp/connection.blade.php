@@ -141,6 +141,30 @@
                             Configurar / gerar QR
                         </button>
                     </form>
+
+                    <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
+                        <form id="disconnect-instance-{{ $instance['id'] }}" method="POST" action="{{ route('web.whatsapp.connection.disconnect', ['instance' => $instance['id']]) }}" class="hidden">
+                            @csrf
+                        </form>
+                        <button
+                            type="button"
+                            x-show="state === 'open' || state === 'error'"
+                            class="inline-flex items-center justify-center rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-700 ring-1 ring-amber-200 transition hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2"
+                            data-confirm-message="Desconectar o WhatsApp de {{ $instance['label'] }}? O número poderá ser reconectado depois por QR Code."
+                            data-confirm-form-id="disconnect-instance-{{ $instance['id'] }}"
+                            @click='$dispatch("crm-confirm", { message: $el.dataset.confirmMessage, formId: $el.dataset.confirmFormId, title: "Confirmar desconexão", confirmLabel: "Desconectar" })'
+                        >
+                            Desconectar
+                        </button>
+
+                        <x-delete-button
+                            :action="route('web.whatsapp.connection.destroy', ['instance' => $instance['id']])"
+                            :form-id="'delete-instance-'.$instance['id']"
+                            :message="'Excluir a instância '.$instance['label'].'? A conexão será removida da Evolution e o cadastro local será apagado. O histórico de mensagens é preservado, mas ficará sem vínculo com esta instância.'"
+                            label="Excluir instância"
+                            class="inline-flex items-center justify-center rounded-lg bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 ring-1 ring-rose-200 transition hover:bg-rose-100 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:ring-offset-2"
+                        />
+                    </div>
                 </section>
             @empty
                 <section class="rounded-2xl bg-white p-6 text-sm text-slate-500 shadow-xl shadow-slate-900/5 ring-1 ring-slate-200/80 lg:col-span-2">

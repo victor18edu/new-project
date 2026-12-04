@@ -70,6 +70,34 @@ class EvolutionApiClient
         ])->throw();
     }
 
+    /**
+     * Desconecta o número da instância mantendo o cadastro na Evolution.
+     * A Evolution recusa o logout quando a instância já está desconectada.
+     */
+    public function logoutInstance(string $instance): void
+    {
+        $state = $this->instanceState($instance);
+
+        if ($state === null || $state === 'close') {
+            return;
+        }
+
+        $this->request()->delete($this->path("instance/logout/{$this->instanceName($instance)}"))->throw();
+    }
+
+    /**
+     * Remove a instância da Evolution. O delete remoto já desconecta o número
+     * quando necessário e exige que a instância exista.
+     */
+    public function deleteInstance(string $instance): void
+    {
+        if ($this->instanceState($instance) === null) {
+            return;
+        }
+
+        $this->request()->delete($this->path("instance/delete/{$this->instanceName($instance)}"))->throw();
+    }
+
     public function qrCode(string $instance): ?string
     {
         $response = $this->request()->get($this->path("instance/connect/{$this->instanceName($instance)}"));
