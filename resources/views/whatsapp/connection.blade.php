@@ -85,9 +85,9 @@
                             </p>
                         </div>
                         <span class="inline-flex shrink-0 items-center gap-2 rounded-full px-3 py-1 text-xs font-medium ring-1"
-                              :class="state === 'open' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : (state === 'error' ? 'bg-rose-50 text-rose-700 ring-rose-200' : 'bg-amber-50 text-amber-700 ring-amber-200')">
-                            <span class="size-1.5 rounded-full" :class="state === 'open' ? 'bg-emerald-500' : (state === 'error' ? 'bg-rose-500' : 'bg-amber-500')"></span>
-                            <span x-text="state === 'open' ? 'Conectado' : (state === 'not_found' ? 'Não criada' : (state === 'error' ? 'Erro' : 'Aguardando'))"></span>
+                              :class="state === 'open' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : (state === 'error' ? 'bg-rose-50 text-rose-700 ring-rose-200' : (state === 'close' ? 'bg-slate-100 text-slate-600 ring-slate-200' : 'bg-amber-50 text-amber-700 ring-amber-200'))">
+                            <span class="size-1.5 rounded-full" :class="state === 'open' ? 'bg-emerald-500' : (state === 'error' ? 'bg-rose-500' : (state === 'close' ? 'bg-slate-400' : 'bg-amber-500'))"></span>
+                            <span x-text="state === 'open' ? 'Conectado' : (state === 'not_found' ? 'Não criada' : (state === 'error' ? 'Erro' : (state === 'close' ? 'Desconectado' : 'Aguardando')))"></span>
                         </span>
                     </div>
 
@@ -108,7 +108,17 @@
                             </div>
                         </template>
 
-                        <template x-if="!qr && state !== 'open'">
+                        <template x-if="!qr && state === 'close'">
+                            <div class="space-y-2">
+                                <span class="mx-auto flex size-11 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+                                    <svg class="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 11.25a8.25 8.25 0 01-11.7 7.5L3.75 20.25l1.5-4.8a8.25 8.25 0 1115-4.2z" /></svg>
+                                </span>
+                                <p class="text-sm font-medium text-slate-800">WhatsApp desconectado</p>
+                                <p class="text-xs text-slate-500">Use "Reconectar / gerar QR" para conectar este número novamente.</p>
+                            </div>
+                        </template>
+
+                        <template x-if="!qr && state !== 'open' && state !== 'close'">
                             <div class="space-y-2">
                                 <span class="mx-auto flex size-11 items-center justify-center rounded-full bg-slate-100 text-slate-400">
                                     <svg class="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 11.25a8.25 8.25 0 01-11.7 7.5L3.75 20.25l1.5-4.8a8.25 8.25 0 1115-4.2z" /></svg>
@@ -138,7 +148,7 @@
                     <form method="POST" action="{{ route('web.whatsapp.connection.configure', ['instance' => $instance['id']]) }}" class="mt-4">
                         @csrf
                         <button type="submit" class="inline-flex w-full items-center justify-center rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2">
-                            Configurar / gerar QR
+                            <span x-text="state === 'close' ? 'Reconectar / gerar QR' : (state === 'open' ? 'Reconfigurar conexão' : 'Gerar QR Code')"></span>
                         </button>
                     </form>
 
@@ -148,7 +158,7 @@
                         </form>
                         <button
                             type="button"
-                            x-show="state === 'open' || state === 'error'"
+                            x-show="state === 'open' || state === 'connecting' || state === 'error'"
                             class="inline-flex items-center justify-center rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-700 ring-1 ring-amber-200 transition hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2"
                             data-confirm-message="Desconectar o WhatsApp de {{ $instance['label'] }}? O número poderá ser reconectado depois por QR Code."
                             data-confirm-form-id="disconnect-instance-{{ $instance['id'] }}"
