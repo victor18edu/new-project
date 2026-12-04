@@ -212,7 +212,7 @@ class WhatsAppConnectionController extends Controller
     }
 
     /**
-     * @return array{id: int, name: string, label: string, phone_number: string|null, is_active: bool, owner_id: int|null, owner_name: string|null, state: string, qr: string|null}
+     * @return array{id: int, name: string, label: string, phone_number: string|null, is_active: bool, owner_id: int|null, owner_name: string|null, state: string, qr: string|null, stale: bool}
      */
     private function connectionData(WhatsAppInstance $instance): array
     {
@@ -221,7 +221,7 @@ class WhatsAppConnectionController extends Controller
 
     /**
      * @param  Collection<int, WhatsAppInstance>  $instances
-     * @return list<array{id: int, name: string, label: string, phone_number: string|null, is_active: bool, owner_id: int|null, owner_name: string|null, state: string, qr: string|null}>
+     * @return list<array{id: int, name: string, label: string, phone_number: string|null, is_active: bool, owner_id: int|null, owner_name: string|null, state: string, qr: string|null, stale: bool}>
      */
     private function connectionDataFor(Collection $instances): array
     {
@@ -268,13 +268,13 @@ class WhatsAppConnectionController extends Controller
                 if ($state['error'] !== null) {
                     $this->logFailure('Falha ao consultar o status do WhatsApp.', $state['error'], $instance);
 
-                    return $this->connectionPayload($instance, 'error', null);
+                    return $this->connectionPayload($instance, $this->lastKnownState($instance), null, true);
                 }
 
                 if ($qr['error'] !== null) {
                     $this->logFailure('Falha ao consultar o QR Code do WhatsApp.', $qr['error'], $instance);
 
-                    return $this->connectionPayload($instance, 'error', null);
+                    return $this->connectionPayload($instance, $this->lastKnownState($instance), null, true);
                 }
 
                 $stateValue = $state['state'] ?? 'not_found';
@@ -294,9 +294,21 @@ class WhatsAppConnectionController extends Controller
     }
 
     /**
-     * @return array{id: int, name: string, label: string, phone_number: string|null, is_active: bool, owner_id: int|null, owner_name: string|null, state: string, qr: string|null}
+     * Mantém o último estado conhecido quando a Evolution está temporariamente
+     * indisponível. Só retorna "error" quando a instância nunca teve um estado
+     * confiável salvo.
      */
-    private function connectionPayload(WhatsAppInstance $instance, string $state, ?string $qr): array
+    private function lastKnownState(WhatsAppInstance $instance): string
+    {
+        return in_array($instance->status, ['open', 'close', 'connecting'], true)
+            ? $instance->status
+            : 'error';
+    }
+
+    /**
+     * @return array{id: int, name: string, label: string, phone_number: string|null, is_active: bool, owner_id: int|null, owner_name: string|null, state: string, qr: string|null, stale: bool}
+     */
+    private function connectionPayload(WhatsAppInstance $instance, string $state, ?string $qr, bool $stale = false): array
     {
         return [
             'id' => $instance->id,
@@ -308,6 +320,7 @@ class WhatsAppConnectionController extends Controller
             'owner_name' => $instance->owner?->name,
             'state' => $state,
             'qr' => $qr,
+            'stale' => $stale,
         ];
     }
 
@@ -349,7 +362,10 @@ class WhatsAppConnectionController extends Controller
 
     private function logFailure(string $message, Throwable $exception, ?WhatsAppInstance $instance = null): void
     {
-        $context = ['exception' => $exception::class];
+        $context = [
+            'exception' => $exception::class,
+            'message' => mb_substr($exception->getMessage(), 0, 500),
+        ];
 
         if ($instance) {
             $context['whatsapp_instance_id'] = $instance->id;

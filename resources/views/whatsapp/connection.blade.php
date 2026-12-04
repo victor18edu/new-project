@@ -59,6 +59,7 @@
                 <section x-data="{
                         state: @js($instance['state']),
                         qr: @js($instance['qr']),
+                        stale: @js($instance['stale']),
                         refreshing: false,
                         timer: null,
                         async refresh() {
@@ -66,7 +67,7 @@
                             this.refreshing = true;
                             try {
                                 const response = await fetch(@js(route('web.whatsapp.connection.qr', ['instance' => $instance['id']])), { headers: { 'X-Skip-Loading': '1', 'Accept': 'application/json' } });
-                                if (response.ok) { const data = await response.json(); this.state = data.state; this.qr = data.qr; }
+                                if (response.ok) { const data = await response.json(); this.state = data.state; this.qr = data.qr; this.stale = Boolean(data.stale); }
                             } catch (e) {}
                             finally { this.refreshing = false; }
                         },
@@ -85,11 +86,18 @@
                             </p>
                         </div>
                         <span class="inline-flex shrink-0 items-center gap-2 rounded-full px-3 py-1 text-xs font-medium ring-1"
-                              :class="state === 'open' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : (state === 'error' ? 'bg-rose-50 text-rose-700 ring-rose-200' : (state === 'close' ? 'bg-slate-100 text-slate-600 ring-slate-200' : 'bg-amber-50 text-amber-700 ring-amber-200'))">
-                            <span class="size-1.5 rounded-full" :class="state === 'open' ? 'bg-emerald-500' : (state === 'error' ? 'bg-rose-500' : (state === 'close' ? 'bg-slate-400' : 'bg-amber-500'))"></span>
-                            <span x-text="state === 'open' ? 'Conectado' : (state === 'not_found' ? 'Não criada' : (state === 'error' ? 'Erro' : (state === 'close' ? 'Desconectado' : 'Aguardando')))"></span>
+                              :class="state === 'open' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : (state === 'close' ? 'bg-slate-100 text-slate-600 ring-slate-200' : 'bg-amber-50 text-amber-700 ring-amber-200')">
+                            <span class="size-1.5 rounded-full" :class="state === 'open' ? 'bg-emerald-500' : (state === 'close' ? 'bg-slate-400' : 'bg-amber-500')"></span>
+                            <span x-text="state === 'open' ? 'Conectado' : (state === 'not_found' ? 'Não criada' : (state === 'error' ? 'Indisponível' : (state === 'close' ? 'Desconectado' : 'Aguardando')))"></span>
                         </span>
                     </div>
+
+                    <p x-cloak x-show="stale" class="mt-3 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700 ring-1 ring-amber-200" role="status">
+                        <svg class="mt-0.5 size-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                            <path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 5a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 5zm0 9a1 1 0 100-2 1 1 0 000 2z" clip-rule="evenodd" />
+                        </svg>
+                        <span>Não foi possível consultar a Evolution agora. Exibindo o último status conhecido.</span>
+                    </p>
 
                     <div class="mt-4 flex min-h-52 flex-col items-center justify-center gap-3 text-center">
                         <template x-if="qr">
@@ -118,7 +126,17 @@
                             </div>
                         </template>
 
-                        <template x-if="!qr && state !== 'open' && state !== 'close'">
+                        <template x-if="!qr && state === 'error'">
+                            <div class="space-y-2">
+                                <span class="mx-auto flex size-11 items-center justify-center rounded-full bg-amber-50 text-amber-500">
+                                    <svg class="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m0 3.5h.008v.008H12v-.008zM10.34 3.94l-8.4 14.55A1.5 1.5 0 003.24 21h17.52a1.5 1.5 0 001.3-2.51l-8.4-14.55a1.5 1.5 0 00-2.6 0z" /></svg>
+                                </span>
+                                <p class="text-sm font-medium text-slate-800">Não foi possível consultar a Evolution</p>
+                                <p class="text-xs text-slate-500">Tente novamente em instantes.</p>
+                            </div>
+                        </template>
+
+                        <template x-if="!qr && state !== 'open' && state !== 'close' && state !== 'error'">
                             <div class="space-y-2">
                                 <span class="mx-auto flex size-11 items-center justify-center rounded-full bg-slate-100 text-slate-400">
                                     <svg class="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 11.25a8.25 8.25 0 01-11.7 7.5L3.75 20.25l1.5-4.8a8.25 8.25 0 1115-4.2z" /></svg>
