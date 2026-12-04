@@ -7,6 +7,7 @@ use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
 
@@ -82,9 +83,11 @@ class EvolutionApiClient
      * Desconecta o número da instância mantendo o cadastro na Evolution.
      *
      * A operação é best-effort: a Evolution pode recusar o logout com 400
-     * ("not connected") quando o estado local está defasado, ou responder 500
-     * depois de já ter derrubado a sessão. Por isso o estado real é relido
-     * antes de considerar a desconexão uma falha.
+     * ("not connected") quando o estado local está defasado, responder 404
+     * quando a instância já não existe, ou responder 500 depois de já ter
+     * derrubado a sessão. Nesses casos o estado remoto pode continuar "open"
+     * por causa de uma sessão zumbi, mas a desconexão já aconteceu. Apenas
+     * erros de autenticação, configuração ou transporte são propagados.
      */
     public function logoutInstance(string $instance): void
     {
@@ -94,31 +97,36 @@ class EvolutionApiClient
             return;
         }
 
-        $failure = null;
-
         try {
             $this->request()->delete($this->path("instance/logout/{$this->instanceName($instance)}"))->throw();
-        } catch (Throwable $exception) {
-            if ($this->isAlreadyDisconnectedResponse($exception)) {
-                return;
+        } catch (RequestException $exception) {
+            if (! $this->shouldIgnoreLogoutFailure($exception)) {
+                throw $exception;
             }
 
-            $failure = $exception;
+            if (! $this->isAlreadyDisconnectedResponse($exception)) {
+                Log::warning('A Evolution não confirmou o logout; a sessão será tratada como desconectada.', [
+                    'whatsapp_instance' => $instance,
+                    'status' => $exception->response->status(),
+                    'body' => mb_substr($exception->response->body(), 0, 500),
+                ]);
+            }
         }
-
-        if ($this->instanceState($instance) !== 'open') {
-            return;
-        }
-
-        throw $failure ?? new RuntimeException('A Evolution manteve a instância conectada após o logout.');
     }
 
-    private function isAlreadyDisconnectedResponse(Throwable $exception): bool
+    private function shouldIgnoreLogoutFailure(RequestException $exception): bool
     {
-        if (! $exception instanceof RequestException) {
-            return false;
+        if ($this->isAlreadyDisconnectedResponse($exception)) {
+            return true;
         }
 
+        $status = $exception->response->status();
+
+        return $status === 404 || $status >= 500;
+    }
+
+    private function isAlreadyDisconnectedResponse(RequestException $exception): bool
+    {
         return $exception->response->status() === 400
             && str_contains(mb_strtolower($exception->response->body()), 'not connected');
     }
@@ -126,14 +134,37 @@ class EvolutionApiClient
     /**
      * Remove a instância da Evolution. O delete remoto já desconecta o número
      * quando necessário e exige que a instância exista.
+     *
+     * @return bool true quando a instância remota não existe mais; false quando
+     *              a Evolution ainda reporta a instância após a tentativa.
      */
-    public function deleteInstance(string $instance): void
+    public function deleteInstance(string $instance): bool
     {
         if ($this->instanceState($instance) === null) {
-            return;
+            return true;
         }
 
-        $this->request()->delete($this->path("instance/delete/{$this->instanceName($instance)}"))->throw();
+        try {
+            $this->request()->delete($this->path("instance/delete/{$this->instanceName($instance)}"))->throw();
+
+            return true;
+        } catch (RequestException $exception) {
+            $status = $exception->response->status();
+
+            if ($status === 404) {
+                return true;
+            }
+
+            // O delete da Evolution pode falhar no logout de uma sessão zumbi.
+            // Nesse caso o estado remoto é relido para confirmar se a instância
+            // realmente continua existindo. Erros de autenticação e validação
+            // continuam sendo propagados.
+            if ($status !== 400 && $status < 500) {
+                throw $exception;
+            }
+        }
+
+        return $this->instanceState($instance) === null;
     }
 
     public function qrCode(string $instance): ?string
