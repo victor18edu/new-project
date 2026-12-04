@@ -112,6 +112,7 @@ class WhatsAppConnectionTest extends TestCase
         Http::fake([
             'evolution.test/instance/connectionState/crm' => Http::response([], 404),
             'evolution.test/instance/create' => Http::response(['instance' => ['instanceName' => 'crm']], 201),
+            'evolution.test/instance/connect/crm' => Http::response(['base64' => 'data:image/png;base64,QUJD']),
             'evolution.test/webhook/set/crm' => Http::response(['webhook' => ['enabled' => true]]),
         ]);
 
@@ -140,6 +141,9 @@ class WhatsAppConnectionTest extends TestCase
                 ]
                 && $request['webhook']['headers']['X-Evolution-Token'] === 'webhook-token';
         });
+
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'GET'
+            && $request->url() === 'http://evolution.test/instance/connect/crm');
     }
 
     public function test_creating_instance_dispatches_configuration_job(): void
@@ -191,6 +195,7 @@ class WhatsAppConnectionTest extends TestCase
             ->assertRedirect(route('web.whatsapp.connection'));
 
         Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/instance/create'));
+        Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/instance/connect/'));
     }
 
     public function test_qr_endpoint_returns_json_for_admin(): void
@@ -219,7 +224,9 @@ class WhatsAppConnectionTest extends TestCase
     {
         Http::preventStrayRequests();
         Http::fake([
-            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
+            'evolution.test/instance/connectionState/crm' => Http::sequence()
+                ->push(['instance' => ['state' => 'open']])
+                ->push(['instance' => ['state' => 'close']]),
             'evolution.test/instance/logout/crm' => Http::response(['status' => 'SUCCESS']),
         ]);
 
@@ -228,12 +235,61 @@ class WhatsAppConnectionTest extends TestCase
         $this->actingAs(User::factory()->create(['role' => 'admin']))
             ->post(route('web.whatsapp.connection.disconnect', ['instance' => $instance]))
             ->assertRedirect(route('web.whatsapp.connection'))
-            ->assertSessionHas('status', 'WhatsApp desconectado. Use "Configurar / gerar QR" para reconectar.');
+            ->assertSessionHas('status', 'WhatsApp desconectado. Use "Reconectar / gerar QR" para reconectar.');
 
         Http::assertSent(fn (Request $request): bool => $request->method() === 'DELETE'
             && $request->url() === 'http://evolution.test/instance/logout/crm');
 
-        $this->assertSame('close', $instance->fresh()->status);
+        $instance->refresh();
+
+        $this->assertSame('close', $instance->status);
+        $this->assertNotNull($instance->disconnected_at);
+    }
+
+    public function test_disconnect_treats_not_connected_response_as_success_even_with_ghost_open_state(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
+            'evolution.test/instance/logout/crm' => Http::response([
+                'message' => 'The "crm" instance is not connected',
+            ], 400),
+        ]);
+
+        $instance = WhatsAppInstance::query()->where('name', 'crm')->firstOrFail();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->post(route('web.whatsapp.connection.disconnect', ['instance' => $instance]))
+            ->assertRedirect(route('web.whatsapp.connection'))
+            ->assertSessionHas('status', 'WhatsApp desconectado. Use "Reconectar / gerar QR" para reconectar.');
+
+        $instance->refresh();
+
+        $this->assertSame('close', $instance->status);
+        $this->assertNotNull($instance->disconnected_at);
+    }
+
+    public function test_disconnect_succeeds_when_logout_returns_500_but_state_becomes_close(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::sequence()
+                ->push(['instance' => ['state' => 'open']])
+                ->push(['instance' => ['state' => 'close']]),
+            'evolution.test/instance/logout/crm' => Http::response(['message' => 'prisma error'], 500),
+        ]);
+
+        $instance = WhatsAppInstance::query()->where('name', 'crm')->firstOrFail();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->post(route('web.whatsapp.connection.disconnect', ['instance' => $instance]))
+            ->assertRedirect(route('web.whatsapp.connection'))
+            ->assertSessionHas('status', 'WhatsApp desconectado. Use "Reconectar / gerar QR" para reconectar.');
+
+        $instance->refresh();
+
+        $this->assertSame('close', $instance->status);
+        $this->assertNotNull($instance->disconnected_at);
     }
 
     public function test_disconnecting_already_closed_instance_skips_evolution_logout(): void
@@ -248,11 +304,14 @@ class WhatsAppConnectionTest extends TestCase
         $this->actingAs(User::factory()->create(['role' => 'admin']))
             ->post(route('web.whatsapp.connection.disconnect', ['instance' => $instance]))
             ->assertRedirect(route('web.whatsapp.connection'))
-            ->assertSessionHas('status', 'WhatsApp desconectado. Use "Configurar / gerar QR" para reconectar.');
+            ->assertSessionHas('status', 'WhatsApp desconectado. Use "Reconectar / gerar QR" para reconectar.');
 
         Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/instance/logout/'));
 
-        $this->assertSame('close', $instance->fresh()->status);
+        $instance->refresh();
+
+        $this->assertSame('close', $instance->status);
+        $this->assertNotNull($instance->disconnected_at);
     }
 
     public function test_sales_rep_cannot_disconnect_instance(): void
@@ -268,6 +327,7 @@ class WhatsAppConnectionTest extends TestCase
         Http::assertNothingSent();
 
         $this->assertNull($instance->fresh()->status);
+        $this->assertNull($instance->fresh()->disconnected_at);
     }
 
     public function test_disconnect_failure_keeps_status_and_returns_error(): void
@@ -286,7 +346,101 @@ class WhatsAppConnectionTest extends TestCase
             ->assertRedirect(route('web.whatsapp.connection'))
             ->assertSessionHas('error', 'Não foi possível desconectar o WhatsApp. Verifique os logs e tente novamente.');
 
-        $this->assertSame('open', $instance->fresh()->status);
+        $instance->refresh();
+
+        $this->assertSame('open', $instance->status);
+        $this->assertNull($instance->disconnected_at);
+    }
+
+    public function test_disconnected_instance_stays_disconnected_even_when_evolution_reports_open(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
+        ]);
+
+        $instance = WhatsAppInstance::query()->where('name', 'crm')->firstOrFail();
+        $instance->forceFill([
+            'status' => 'open',
+            'disconnected_at' => now(),
+        ])->save();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->get(route('web.whatsapp.connection'))
+            ->assertOk()
+            ->assertViewHas('state', 'close')
+            ->assertViewHas('instances', function (array $instances): bool {
+                return $instances[0]['state'] === 'close'
+                    && $instances[0]['qr'] === null;
+            });
+
+        Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/instance/connect/'));
+
+        $this->assertSame('close', $instance->fresh()->status);
+    }
+
+    public function test_closed_instance_does_not_start_connection_automatically(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'close']]),
+        ]);
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->get(route('web.whatsapp.connection'))
+            ->assertOk()
+            ->assertViewHas('state', 'close')
+            ->assertViewHas('qr', null);
+
+        Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/instance/connect/'));
+    }
+
+    public function test_disconnected_instance_qr_endpoint_does_not_start_connection(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
+        ]);
+
+        $instance = WhatsAppInstance::query()->where('name', 'crm')->firstOrFail();
+        $instance->forceFill(['disconnected_at' => now()])->save();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->getJson(route('web.whatsapp.connection.qr', ['instance' => $instance]))
+            ->assertOk()
+            ->assertJsonPath('state', 'close')
+            ->assertJsonPath('qr', null);
+
+        Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/instance/connect/'));
+    }
+
+    public function test_reconfigure_clears_disconnected_flag_and_starts_connection(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
+            'evolution.test/instance/connect/crm' => Http::response(['base64' => 'data:image/png;base64,QUJD']),
+            'evolution.test/webhook/set/crm' => Http::response(['webhook' => ['enabled' => true]]),
+        ]);
+
+        $instance = WhatsAppInstance::query()->where('name', 'crm')->firstOrFail();
+        $instance->forceFill([
+            'status' => 'close',
+            'disconnected_at' => now(),
+        ])->save();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->post(route('web.whatsapp.connection.configure', ['instance' => $instance]))
+            ->assertRedirect(route('web.whatsapp.connection'))
+            ->assertSessionHas('status', 'Configuração iniciada. O status atualiza automaticamente.');
+
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'GET'
+            && $request->url() === 'http://evolution.test/instance/connect/crm');
+
+        $instance->refresh();
+
+        $this->assertNull($instance->disconnected_at);
+        $this->assertSame('connecting', $instance->status);
     }
 
     public function test_admin_can_delete_instance(): void

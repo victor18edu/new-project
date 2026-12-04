@@ -4,6 +4,7 @@ namespace Tests\Unit;
 
 use App\Services\WhatsApp\EvolutionApiClient;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 use Tests\TestCase;
@@ -69,6 +70,86 @@ class EvolutionApiClientTest extends TestCase
             && $request['instanceName'] === 'crm'
             && $request['integration'] === 'WHATSAPP-BAILEYS'
             && $request['qrcode'] === true);
+    }
+
+    public function test_connect_instance_requests_the_connect_endpoint(): void
+    {
+        Http::fake([
+            'evolution.test/instance/connect/crm' => Http::response(['base64' => 'data:image/png;base64,QRCODE']),
+        ]);
+
+        (new EvolutionApiClient)->connectInstance('crm');
+
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'GET'
+            && $request->url() === 'http://evolution.test/instance/connect/crm');
+    }
+
+    public function test_logout_instance_disconnects_an_open_instance(): void
+    {
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::sequence()
+                ->push(['instance' => ['state' => 'open']])
+                ->push(['instance' => ['state' => 'close']]),
+            'evolution.test/instance/logout/crm' => Http::response(['status' => 'SUCCESS']),
+        ]);
+
+        (new EvolutionApiClient)->logoutInstance('crm');
+
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'DELETE'
+            && $request->url() === 'http://evolution.test/instance/logout/crm');
+    }
+
+    public function test_logout_instance_accepts_not_connected_response_as_success(): void
+    {
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
+            'evolution.test/instance/logout/crm' => Http::response([
+                'message' => 'The "crm" instance is not connected',
+            ], 400),
+        ]);
+
+        (new EvolutionApiClient)->logoutInstance('crm');
+
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'DELETE'
+            && $request->url() === 'http://evolution.test/instance/logout/crm');
+    }
+
+    public function test_logout_instance_succeeds_when_the_state_becomes_close_after_a_server_error(): void
+    {
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::sequence()
+                ->push(['instance' => ['state' => 'open']])
+                ->push(['instance' => ['state' => 'close']]),
+            'evolution.test/instance/logout/crm' => Http::response(['message' => 'prisma error'], 500),
+        ]);
+
+        (new EvolutionApiClient)->logoutInstance('crm');
+
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'DELETE'
+            && $request->url() === 'http://evolution.test/instance/logout/crm');
+    }
+
+    public function test_logout_instance_throws_when_evolution_remains_open_after_failure(): void
+    {
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
+            'evolution.test/instance/logout/crm' => Http::response(['message' => 'boom'], 500),
+        ]);
+
+        $this->expectException(RequestException::class);
+
+        (new EvolutionApiClient)->logoutInstance('crm');
+    }
+
+    public function test_logout_instance_skips_the_request_when_already_closed(): void
+    {
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'close']]),
+        ]);
+
+        (new EvolutionApiClient)->logoutInstance('crm');
+
+        Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/instance/logout/'));
     }
 
     public function test_qr_code_returns_valid_data_uri(): void

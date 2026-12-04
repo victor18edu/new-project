@@ -166,10 +166,13 @@ class WhatsAppConnectionController extends Controller
                 ->with('error', 'Não foi possível desconectar o WhatsApp. Verifique os logs e tente novamente.');
         }
 
-        $instance->forceFill(['status' => 'close'])->save();
+        $instance->forceFill([
+            'status' => 'close',
+            'disconnected_at' => now(),
+        ])->save();
 
         return redirect()->route('web.whatsapp.connection')
-            ->with('status', 'WhatsApp desconectado. Use "Configurar / gerar QR" para reconectar.');
+            ->with('status', 'WhatsApp desconectado. Use "Reconectar / gerar QR" para reconectar.');
     }
 
     public function destroy(WhatsAppInstance $instance): RedirectResponse
@@ -223,13 +226,21 @@ class WhatsAppConnectionController extends Controller
 
         $states = $this->client->instanceStates($instances->pluck('name')->all());
 
+        // O QR só é solicitado para instâncias em "connecting". Essa chamada
+        // inicia conexão na Evolution, então nunca deve ser automática para
+        // instâncias desconectadas (inclusive quando o estado remoto está
+        // desatualizado e ainda reporta "open").
         $qrCandidates = $instances
             ->filter(function (WhatsAppInstance $instance) use ($states): bool {
+                if ($instance->disconnected_at !== null) {
+                    return false;
+                }
+
                 $state = $states[$instance->name] ?? null;
 
                 return $state !== null
                     && $state['error'] === null
-                    && $state['state'] !== 'open';
+                    && $state['state'] === 'connecting';
             })
             ->pluck('name')
             ->all();
@@ -240,6 +251,14 @@ class WhatsAppConnectionController extends Controller
             ->map(function (WhatsAppInstance $instance) use ($states, $qrCodes): array {
                 $state = $states[$instance->name] ?? ['state' => null, 'error' => null];
                 $qr = $qrCodes[$instance->name] ?? ['qr' => null, 'error' => null];
+
+                if ($instance->disconnected_at !== null) {
+                    if ($instance->status !== 'close') {
+                        $instance->forceFill(['status' => 'close'])->save();
+                    }
+
+                    return $this->connectionPayload($instance, 'close', null);
+                }
 
                 if ($state['error'] !== null) {
                     $this->logFailure('Falha ao consultar o status do WhatsApp.', $state['error'], $instance);
@@ -262,7 +281,7 @@ class WhatsAppConnectionController extends Controller
                 return $this->connectionPayload(
                     $instance,
                     $stateValue,
-                    $stateValue === 'open' ? null : $qr['qr'],
+                    $stateValue === 'connecting' ? $qr['qr'] : null,
                 );
             })
             ->values()

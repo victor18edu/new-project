@@ -71,8 +71,20 @@ class EvolutionApiClient
     }
 
     /**
+     * Inicia explicitamente a conexão da instância, gerando um novo QR Code.
+     */
+    public function connectInstance(string $instance): void
+    {
+        $this->request()->get($this->path("instance/connect/{$this->instanceName($instance)}"))->throw();
+    }
+
+    /**
      * Desconecta o número da instância mantendo o cadastro na Evolution.
-     * A Evolution recusa o logout quando a instância já está desconectada.
+     *
+     * A operação é best-effort: a Evolution pode recusar o logout com 400
+     * ("not connected") quando o estado local está defasado, ou responder 500
+     * depois de já ter derrubado a sessão. Por isso o estado real é relido
+     * antes de considerar a desconexão uma falha.
      */
     public function logoutInstance(string $instance): void
     {
@@ -82,7 +94,33 @@ class EvolutionApiClient
             return;
         }
 
-        $this->request()->delete($this->path("instance/logout/{$this->instanceName($instance)}"))->throw();
+        $failure = null;
+
+        try {
+            $this->request()->delete($this->path("instance/logout/{$this->instanceName($instance)}"))->throw();
+        } catch (Throwable $exception) {
+            if ($this->isAlreadyDisconnectedResponse($exception)) {
+                return;
+            }
+
+            $failure = $exception;
+        }
+
+        if ($this->instanceState($instance) !== 'open') {
+            return;
+        }
+
+        throw $failure ?? new RuntimeException('A Evolution manteve a instância conectada após o logout.');
+    }
+
+    private function isAlreadyDisconnectedResponse(Throwable $exception): bool
+    {
+        if (! $exception instanceof RequestException) {
+            return false;
+        }
+
+        return $exception->response->status() === 400
+            && str_contains(mb_strtolower($exception->response->body()), 'not connected');
     }
 
     /**

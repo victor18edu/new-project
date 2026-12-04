@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'phone_number',
     'is_active',
     'status',
+    'disconnected_at',
     'metadata',
 ])]
 class WhatsAppInstance extends BaseModel
@@ -29,6 +30,7 @@ class WhatsAppInstance extends BaseModel
     {
         return [
             'is_active' => 'boolean',
+            'disconnected_at' => 'datetime',
             'metadata' => 'array',
         ];
     }
