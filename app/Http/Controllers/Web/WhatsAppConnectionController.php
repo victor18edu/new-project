@@ -158,12 +158,24 @@ class WhatsAppConnectionController extends Controller
         Gate::authorize('manage-whatsapp-connection');
 
         try {
-            $this->client->logoutInstance($instance->name);
+            $disconnected = $this->client->logoutInstance($instance->name);
         } catch (Throwable $exception) {
             $this->logFailure('Falha ao desconectar o WhatsApp.', $exception, $instance);
 
             return redirect()->route('web.whatsapp.connection')
                 ->with('error', 'Não foi possível desconectar o WhatsApp. Verifique os logs e tente novamente.');
+        }
+
+        // A Evolution não confirmou a desconexão: a sessão continua ativa.
+        // Nunca marcar a instância como desconectada sem essa confirmação.
+        if (! $disconnected) {
+            $instance->forceFill([
+                'status' => 'open',
+                'disconnected_at' => null,
+            ])->save();
+
+            return redirect()->route('web.whatsapp.connection')
+                ->with('error', 'A Evolution não confirmou a desconexão e a sessão continua conectada. Tente novamente. Se persistir, remova o dispositivo em WhatsApp → Dispositivos conectados.');
         }
 
         $instance->forceFill([

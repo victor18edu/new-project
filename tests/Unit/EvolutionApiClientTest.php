@@ -88,16 +88,16 @@ class EvolutionApiClientTest extends TestCase
     public function test_logout_instance_disconnects_an_open_instance(): void
     {
         Http::fake([
-            'evolution.test/instance/connectionState/crm' => Http::sequence()
-                ->push(['instance' => ['state' => 'open']])
-                ->push(['instance' => ['state' => 'close']]),
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
             'evolution.test/instance/logout/crm' => Http::response(['status' => 'SUCCESS']),
         ]);
 
-        (new EvolutionApiClient)->logoutInstance('crm');
+        $this->assertTrue((new EvolutionApiClient)->logoutInstance('crm'));
 
         Http::assertSent(fn (Request $request): bool => $request->method() === 'DELETE'
             && $request->url() === 'http://evolution.test/instance/logout/crm');
+
+        Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/instance/fetchInstances'));
     }
 
     public function test_logout_instance_accepts_not_connected_response_as_success(): void
@@ -109,23 +109,87 @@ class EvolutionApiClientTest extends TestCase
             ], 400),
         ]);
 
-        (new EvolutionApiClient)->logoutInstance('crm');
+        $this->assertTrue((new EvolutionApiClient)->logoutInstance('crm'));
 
         Http::assertSent(fn (Request $request): bool => $request->method() === 'DELETE'
             && $request->url() === 'http://evolution.test/instance/logout/crm');
     }
 
-    public function test_logout_instance_accepts_a_server_error_even_when_the_state_stays_open(): void
+    public function test_logout_instance_returns_false_when_server_error_but_session_stays_connected(): void
     {
         Http::fake([
             'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
             'evolution.test/instance/logout/crm' => Http::response(['message' => 'Connection Closed'], 500),
+            'evolution.test/instance/fetchInstances*' => Http::response([
+                [
+                    'name' => 'crm',
+                    'connectionStatus' => 'open',
+                    'disconnectionReasonCode' => null,
+                    'disconnectionAt' => null,
+                ],
+            ]),
         ]);
 
-        (new EvolutionApiClient)->logoutInstance('crm');
+        $this->assertFalse((new EvolutionApiClient)->logoutInstance('crm'));
 
-        Http::assertSent(fn (Request $request): bool => $request->method() === 'DELETE'
-            && $request->url() === 'http://evolution.test/instance/logout/crm');
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'GET'
+            && str_starts_with($request->url(), 'http://evolution.test/instance/fetchInstances')
+            && $request['instanceName'] === 'crm');
+    }
+
+    public function test_logout_instance_accepts_server_error_when_remote_state_becomes_close(): void
+    {
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
+            'evolution.test/instance/logout/crm' => Http::response(['message' => 'prisma error'], 500),
+            'evolution.test/instance/fetchInstances*' => Http::response([
+                ['name' => 'crm', 'connectionStatus' => 'close'],
+            ]),
+        ]);
+
+        $this->assertTrue((new EvolutionApiClient)->logoutInstance('crm'));
+    }
+
+    public function test_logout_instance_accepts_server_error_when_the_session_is_a_ghost(): void
+    {
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
+            'evolution.test/instance/logout/crm' => Http::response(['message' => 'Connection Closed'], 500),
+            'evolution.test/instance/fetchInstances*' => Http::response([
+                [
+                    'name' => 'crm',
+                    'connectionStatus' => 'open',
+                    'disconnectionReasonCode' => 401,
+                    'disconnectionAt' => '2026-12-04T15:03:30.000Z',
+                ],
+            ]),
+        ]);
+
+        $this->assertTrue((new EvolutionApiClient)->logoutInstance('crm'));
+    }
+
+    public function test_logout_instance_accepts_server_error_when_the_instance_no_longer_exists(): void
+    {
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
+            'evolution.test/instance/logout/crm' => Http::response(['message' => 'Connection Closed'], 500),
+            'evolution.test/instance/fetchInstances*' => Http::response([]),
+        ]);
+
+        $this->assertTrue((new EvolutionApiClient)->logoutInstance('crm'));
+    }
+
+    public function test_logout_instance_throws_when_remote_state_cannot_be_verified(): void
+    {
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
+            'evolution.test/instance/logout/crm' => Http::response(['message' => 'Connection Closed'], 500),
+            'evolution.test/instance/fetchInstances*' => fn () => throw new ConnectionException('Evolution indisponível'),
+        ]);
+
+        $this->expectException(ConnectionException::class);
+
+        (new EvolutionApiClient)->logoutInstance('crm');
     }
 
     public function test_logout_instance_throws_on_authentication_errors(): void
@@ -155,7 +219,7 @@ class EvolutionApiClientTest extends TestCase
             'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'close']]),
         ]);
 
-        (new EvolutionApiClient)->logoutInstance('crm');
+        $this->assertTrue((new EvolutionApiClient)->logoutInstance('crm'));
 
         Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/instance/logout/'));
     }

@@ -274,10 +274,11 @@ class WhatsAppConnectionTest extends TestCase
     {
         Http::preventStrayRequests();
         Http::fake([
-            'evolution.test/instance/connectionState/crm' => Http::sequence()
-                ->push(['instance' => ['state' => 'open']])
-                ->push(['instance' => ['state' => 'close']]),
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
             'evolution.test/instance/logout/crm' => Http::response(['message' => 'prisma error'], 500),
+            'evolution.test/instance/fetchInstances*' => Http::response([
+                ['name' => 'crm', 'connectionStatus' => 'close'],
+            ]),
         ]);
 
         $instance = WhatsAppInstance::query()->where('name', 'crm')->firstOrFail();
@@ -331,12 +332,20 @@ class WhatsAppConnectionTest extends TestCase
         $this->assertNull($instance->fresh()->disconnected_at);
     }
 
-    public function test_disconnect_succeeds_when_logout_returns_500_and_state_stays_open(): void
+    public function test_disconnect_keeps_instance_connected_when_logout_fails_and_session_stays_open(): void
     {
         Http::preventStrayRequests();
         Http::fake([
             'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
             'evolution.test/instance/logout/crm' => Http::response(['message' => 'Connection Closed'], 500),
+            'evolution.test/instance/fetchInstances*' => Http::response([
+                [
+                    'name' => 'crm',
+                    'connectionStatus' => 'open',
+                    'disconnectionReasonCode' => null,
+                    'disconnectionAt' => null,
+                ],
+            ]),
         ]);
 
         $instance = WhatsAppInstance::query()->where('name', 'crm')->firstOrFail();
@@ -345,12 +354,60 @@ class WhatsAppConnectionTest extends TestCase
         $this->actingAs(User::factory()->create(['role' => 'admin']))
             ->post(route('web.whatsapp.connection.disconnect', ['instance' => $instance]))
             ->assertRedirect(route('web.whatsapp.connection'))
-            ->assertSessionHas('status', 'WhatsApp desconectado. Use "Reconectar / gerar QR" para reconectar.');
+            ->assertSessionHas('error', 'A Evolution não confirmou a desconexão e a sessão continua conectada. Tente novamente. Se persistir, remova o dispositivo em WhatsApp → Dispositivos conectados.');
 
         $instance->refresh();
 
-        $this->assertSame('close', $instance->status);
-        $this->assertNotNull($instance->disconnected_at);
+        $this->assertSame('open', $instance->status);
+        $this->assertNull($instance->disconnected_at);
+    }
+
+    public function test_disconnect_clears_a_stale_disconnected_flag_when_session_stays_connected(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
+            'evolution.test/instance/logout/crm' => Http::response(['message' => 'Connection Closed'], 500),
+            'evolution.test/instance/fetchInstances*' => Http::response([
+                ['name' => 'crm', 'connectionStatus' => 'open'],
+            ]),
+        ]);
+
+        $instance = WhatsAppInstance::query()->where('name', 'crm')->firstOrFail();
+        $instance->forceFill(['status' => 'close', 'disconnected_at' => now()])->save();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->post(route('web.whatsapp.connection.disconnect', ['instance' => $instance]))
+            ->assertRedirect(route('web.whatsapp.connection'))
+            ->assertSessionHas('error');
+
+        $instance->refresh();
+
+        $this->assertSame('open', $instance->status);
+        $this->assertNull($instance->disconnected_at);
+    }
+
+    public function test_disconnect_keeps_instance_unconfirmed_when_remote_state_cannot_be_verified(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake([
+            'evolution.test/instance/connectionState/crm' => Http::response(['instance' => ['state' => 'open']]),
+            'evolution.test/instance/logout/crm' => Http::response(['message' => 'Connection Closed'], 500),
+            'evolution.test/instance/fetchInstances*' => fn () => throw new ConnectionException('Evolution indisponível'),
+        ]);
+
+        $instance = WhatsAppInstance::query()->where('name', 'crm')->firstOrFail();
+        $instance->forceFill(['status' => 'open'])->save();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->post(route('web.whatsapp.connection.disconnect', ['instance' => $instance]))
+            ->assertRedirect(route('web.whatsapp.connection'))
+            ->assertSessionHas('error', 'Não foi possível desconectar o WhatsApp. Verifique os logs e tente novamente.');
+
+        $instance->refresh();
+
+        $this->assertSame('open', $instance->status);
+        $this->assertNull($instance->disconnected_at);
     }
 
     public function test_disconnect_failure_keeps_status_and_returns_error(): void
