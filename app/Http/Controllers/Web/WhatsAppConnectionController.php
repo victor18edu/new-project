@@ -180,7 +180,7 @@ class WhatsAppConnectionController extends Controller
         Gate::authorize('manage-whatsapp-connection');
 
         try {
-            $this->client->deleteInstance($instance->name);
+            $remoteDeleted = $this->client->deleteInstance($instance->name);
         } catch (Throwable $exception) {
             $this->logFailure('Falha ao excluir a instância do WhatsApp.', $exception, $instance);
 
@@ -189,6 +189,11 @@ class WhatsAppConnectionController extends Controller
         }
 
         $instance->delete();
+
+        if (! $remoteDeleted) {
+            return redirect()->route('web.whatsapp.connection')
+                ->with('warning', 'Instância removida do CRM, mas a Evolution não confirmou a exclusão. Se ela ainda aparecer lá, reinicie a Evolution ou remova-a manualmente.');
+        }
 
         return redirect()->route('web.whatsapp.connection')
             ->with('status', 'Instância do WhatsApp removida com sucesso.');
