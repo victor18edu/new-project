@@ -85,33 +85,100 @@ class EvolutionApiClient
      * A operação é best-effort: a Evolution pode recusar o logout com 400
      * ("not connected") quando o estado local está defasado, responder 404
      * quando a instância já não existe, ou responder 500 depois de já ter
-     * derrubado a sessão. Nesses casos o estado remoto pode continuar "open"
-     * por causa de uma sessão zumbi, mas a desconexão já aconteceu. Apenas
-     * erros de autenticação, configuração ou transporte são propagados.
+     * derrubado a sessão. Apenas erros de autenticação, configuração ou
+     * transporte são propagados.
+     *
+     * Quando o logout falha de forma tolerável, o estado remoto é consultado
+     * para confirmar se a sessão realmente caiu. Se a Evolution continuar
+     * reportando a sessão conectada, o retorno é false e a instância não deve
+     * ser marcada como desconectada localmente.
+     *
+     * @return bool true quando o número está desconectado (ou já estava);
+     *              false quando a sessão remota continua conectada.
      */
-    public function logoutInstance(string $instance): void
+    public function logoutInstance(string $instance): bool
     {
         $state = $this->instanceState($instance);
 
         if ($state === null || $state === 'close') {
-            return;
+            return true;
         }
 
         try {
             $this->request()->delete($this->path("instance/logout/{$this->instanceName($instance)}"))->throw();
+
+            return true;
         } catch (RequestException $exception) {
+            if ($this->isAlreadyDisconnectedResponse($exception)) {
+                return true;
+            }
+
             if (! $this->shouldIgnoreLogoutFailure($exception)) {
                 throw $exception;
             }
 
-            if (! $this->isAlreadyDisconnectedResponse($exception)) {
-                Log::warning('A Evolution não confirmou o logout; a sessão será tratada como desconectada.', [
-                    'whatsapp_instance' => $instance,
-                    'status' => $exception->response->status(),
-                    'body' => mb_substr($exception->response->body(), 0, 500),
-                ]);
+            Log::warning('A Evolution não confirmou o logout; verificando o estado real da sessão.', [
+                'whatsapp_instance' => $instance,
+                'status' => $exception->response->status(),
+                'body' => mb_substr($exception->response->body(), 0, 500),
+            ]);
+        }
+
+        return $this->confirmedDisconnected($instance);
+    }
+
+    /**
+     * Confirma no estado remoto se a sessão realmente foi encerrada.
+     *
+     * Uma sessão zumbi pode continuar reportando "open" depois de derrubada,
+     * mas nesse caso a Evolution preenche `disconnectionReasonCode` ou
+     * `disconnectionAt`. Já uma sessão realmente ativa reporta "open" sem
+     * nenhuma evidência de desconexão.
+     */
+    private function confirmedDisconnected(string $instance): bool
+    {
+        $details = $this->instanceDetails($instance);
+
+        if ($details === null) {
+            return true;
+        }
+
+        $status = $details['connectionStatus'] ?? null;
+
+        if ($status === 'close' || $status === 'connecting') {
+            return true;
+        }
+
+        return filled($details['disconnectionReasonCode'] ?? null)
+            || filled($details['disconnectionAt'] ?? null);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function instanceDetails(string $instance): ?array
+    {
+        $response = $this->request()->get($this->path('instance/fetchInstances'), [
+            'instanceName' => $this->instanceName($instance),
+        ]);
+
+        if ($response->notFound()) {
+            return null;
+        }
+
+        $data = $response->throw()->json();
+
+        if (! is_array($data)) {
+            return null;
+        }
+
+        foreach ($data as $item) {
+            if (is_array($item) && ($item['name'] ?? null) === $instance) {
+                return $item;
             }
         }
+
+        return null;
     }
 
     private function shouldIgnoreLogoutFailure(RequestException $exception): bool
