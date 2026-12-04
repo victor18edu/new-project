@@ -399,6 +399,88 @@ class WhatsAppConnectionTest extends TestCase
         $this->assertSame('close', $instance->fresh()->status);
     }
 
+    public function test_connection_failure_falls_back_to_last_known_open_state(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(fn () => throw new ConnectionException('Evolution indisponível'));
+
+        $instance = WhatsAppInstance::query()->where('name', 'crm')->firstOrFail();
+        $instance->forceFill(['status' => 'open', 'disconnected_at' => null])->save();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->get(route('web.whatsapp.connection'))
+            ->assertOk()
+            ->assertViewHas('state', 'open')
+            ->assertViewHas('instances', function (array $instances): bool {
+                return $instances[0]['state'] === 'open'
+                    && $instances[0]['qr'] === null
+                    && $instances[0]['stale'] === true;
+            });
+
+        Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/instance/connect/'));
+    }
+
+    public function test_connection_failure_without_known_state_shows_unavailable(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(fn () => throw new ConnectionException('Evolution indisponível'));
+
+        $instance = WhatsAppInstance::query()->where('name', 'crm')->firstOrFail();
+        $instance->forceFill(['status' => null, 'disconnected_at' => null])->save();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->get(route('web.whatsapp.connection'))
+            ->assertOk()
+            ->assertViewHas('state', 'error')
+            ->assertViewHas('instances', function (array $instances): bool {
+                return $instances[0]['state'] === 'error'
+                    && $instances[0]['qr'] === null
+                    && $instances[0]['stale'] === true;
+            });
+    }
+
+    public function test_disconnected_instance_stays_disconnected_when_evolution_is_unreachable(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(fn () => throw new ConnectionException('Evolution indisponível'));
+
+        $instance = WhatsAppInstance::query()->where('name', 'crm')->firstOrFail();
+        $instance->forceFill([
+            'status' => 'open',
+            'disconnected_at' => now(),
+        ])->save();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->get(route('web.whatsapp.connection'))
+            ->assertOk()
+            ->assertViewHas('state', 'close')
+            ->assertViewHas('instances', function (array $instances): bool {
+                return $instances[0]['state'] === 'close'
+                    && $instances[0]['qr'] === null
+                    && $instances[0]['stale'] === false;
+            });
+
+        Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/instance/connect/'));
+
+        $this->assertSame('close', $instance->fresh()->status);
+    }
+
+    public function test_qr_endpoint_falls_back_to_last_known_state_when_evolution_is_unreachable(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(fn () => throw new ConnectionException('Evolution indisponível'));
+
+        $instance = WhatsAppInstance::query()->where('name', 'crm')->firstOrFail();
+        $instance->forceFill(['status' => 'open', 'disconnected_at' => null])->save();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->getJson(route('web.whatsapp.connection.qr', ['instance' => $instance]))
+            ->assertOk()
+            ->assertJsonPath('state', 'open')
+            ->assertJsonPath('qr', null)
+            ->assertJsonPath('stale', true);
+    }
+
     public function test_closed_instance_does_not_start_connection_automatically(): void
     {
         Http::preventStrayRequests();
