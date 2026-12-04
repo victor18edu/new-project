@@ -12,7 +12,7 @@
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         @livewireStyles
     </head>
-    <body class="min-h-screen bg-slate-50 font-sans text-slate-900 antialiased" x-data="{ sidebarOpen: false, confirmOpen: false, confirmMessage: '', confirmFormId: null }" @crm-confirm.window="confirmMessage = $event.detail.message; confirmFormId = $event.detail.formId; confirmOpen = true" @keydown.escape.window="confirmOpen = false">
+    <body class="min-h-screen bg-slate-50 font-sans text-slate-900 antialiased" x-data="{ sidebarOpen: false, confirmOpen: false, confirmMessage: '', confirmTitle: 'Confirmar exclusão', confirmLabel: 'Remover', confirmFormId: null }" @crm-confirm.window="confirmMessage = $event.detail.message; confirmTitle = $event.detail.title ?? 'Confirmar exclusão'; confirmLabel = $event.detail.confirmLabel ?? 'Remover'; confirmFormId = $event.detail.formId; confirmOpen = true" @keydown.escape.window="confirmOpen = false">
         <div class="min-h-screen lg:flex" data-loading-root>
             <x-crm-navigation />
 
@@ -89,14 +89,14 @@
                         </svg>
                     </span>
                     <div class="min-w-0">
-                        <h2 id="confirm-delete-title" class="text-lg font-semibold text-slate-900">Confirmar exclusão</h2>
+                        <h2 id="confirm-delete-title" class="text-lg font-semibold text-slate-900" x-text="confirmTitle">Confirmar exclusão</h2>
                         <p class="mt-1 text-sm leading-relaxed text-slate-600" x-text="confirmMessage"></p>
                     </div>
                 </div>
 
                 <div class="mt-7 flex items-center justify-end gap-3">
                     <button type="button" @click="confirmOpen = false" class="rounded-lg px-4 py-3 text-sm font-medium text-slate-600 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300 focus:ring-offset-2">Cancelar</button>
-                    <button type="button" @click="const form = document.getElementById(confirmFormId); if (form) { form.submit(); }" class="inline-flex items-center rounded-lg bg-red-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-red-500 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2">Remover</button>
+                    <button type="button" @click="const form = document.getElementById(confirmFormId); if (form) { form.submit(); }" class="inline-flex items-center rounded-lg bg-red-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-red-500 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2" x-text="confirmLabel">Remover</button>
                 </div>
             </div>
         </div>

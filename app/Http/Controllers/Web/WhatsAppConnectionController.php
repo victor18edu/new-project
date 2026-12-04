@@ -153,6 +153,44 @@ class WhatsAppConnectionController extends Controller
             ->with('status', 'Configuração iniciada. O status atualiza automaticamente.');
     }
 
+    public function disconnect(WhatsAppInstance $instance): RedirectResponse
+    {
+        Gate::authorize('manage-whatsapp-connection');
+
+        try {
+            $this->client->logoutInstance($instance->name);
+        } catch (Throwable $exception) {
+            $this->logFailure('Falha ao desconectar o WhatsApp.', $exception, $instance);
+
+            return redirect()->route('web.whatsapp.connection')
+                ->with('error', 'Não foi possível desconectar o WhatsApp. Verifique os logs e tente novamente.');
+        }
+
+        $instance->forceFill(['status' => 'close'])->save();
+
+        return redirect()->route('web.whatsapp.connection')
+            ->with('status', 'WhatsApp desconectado. Use "Configurar / gerar QR" para reconectar.');
+    }
+
+    public function destroy(WhatsAppInstance $instance): RedirectResponse
+    {
+        Gate::authorize('manage-whatsapp-connection');
+
+        try {
+            $this->client->deleteInstance($instance->name);
+        } catch (Throwable $exception) {
+            $this->logFailure('Falha ao excluir a instância do WhatsApp.', $exception, $instance);
+
+            return redirect()->route('web.whatsapp.connection')
+                ->with('error', 'Não foi possível excluir a instância do WhatsApp. Verifique os logs e tente novamente.');
+        }
+
+        $instance->delete();
+
+        return redirect()->route('web.whatsapp.connection')
+            ->with('status', 'Instância do WhatsApp removida com sucesso.');
+    }
+
     public function qr(?WhatsAppInstance $instance = null): JsonResponse
     {
         Gate::authorize('manage-whatsapp-connection');
