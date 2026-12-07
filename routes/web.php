@@ -9,6 +9,7 @@ use App\Http\Controllers\Web\WhatsAppController;
 use App\Http\Controllers\Web\WhatsAppHistoryController;
 use App\Http\Controllers\Web\WhatsAppInboxController;
 use App\Http\Controllers\Web\WhatsAppMessageController;
+use App\Http\Controllers\Web\WhatsAppProspectingController;
 use App\Support\CrmResources;
 use Illuminate\Support\Facades\Route;
 
@@ -42,6 +43,21 @@ Route::middleware([
         ->name('web.whatsapp.agent.edit');
     Route::put('whatsapp/agente', [WhatsAppAgentController::class, 'update'])
         ->name('web.whatsapp.agent.update');
+    Route::get('whatsapp/agente/prospeccao', [WhatsAppAgentController::class, 'editProspecting'])
+        ->name('web.whatsapp.agent.prospecting.edit');
+    Route::put('whatsapp/agente/prospeccao', [WhatsAppAgentController::class, 'updateProspecting'])
+        ->name('web.whatsapp.agent.prospecting.update');
+
+    Route::get('whatsapp/prospeccao', [WhatsAppProspectingController::class, 'index'])
+        ->name('web.whatsapp.prospecting.index');
+    Route::post('whatsapp/prospeccao', [WhatsAppProspectingController::class, 'store'])
+        ->name('web.whatsapp.prospecting.store');
+    Route::patch('whatsapp/prospeccao/{prospect}/pausar', [WhatsAppProspectingController::class, 'pause'])
+        ->name('web.whatsapp.prospecting.pause');
+    Route::patch('whatsapp/prospeccao/{prospect}/retomar', [WhatsAppProspectingController::class, 'resume'])
+        ->name('web.whatsapp.prospecting.resume');
+    Route::delete('whatsapp/prospeccao/{prospect}', [WhatsAppProspectingController::class, 'destroy'])
+        ->name('web.whatsapp.prospecting.destroy');
 
     Route::get('whatsapp', [WhatsAppInboxController::class, 'index'])
         ->name('web.whatsapp.inbox');

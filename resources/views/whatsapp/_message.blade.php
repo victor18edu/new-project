@@ -62,6 +62,9 @@
                 @if (($message->metadata['source'] ?? null) === 'ai_agent')
                     <span class="ml-1 inline-flex items-center rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">Agente</span>
                 @endif
+                @if (($message->metadata['source'] ?? null) === 'prospecting_agent')
+                    <span class="ml-1 inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">Prospecção</span>
+                @endif
             @endif
             @if ($message->edited_at)
                 · @if (($message->metadata['remote_edit'] ?? null) === 'edited')

@@ -7,13 +7,17 @@ use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Segment;
 use App\Models\User;
+use App\Models\WhatsAppAgent;
 use App\Models\WhatsAppInstance;
 use App\Models\WhatsAppMessage;
+use App\Models\WhatsAppProspect;
+use App\Support\ProspectingSettings;
 use App\Support\WhatsAppPhone;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Throwable;
 
 final class ProcessWhatsAppWebhook
 {
@@ -442,7 +446,100 @@ final class ProcessWhatsAppWebhook
         });
 
         if ($created) {
-            GenerateWhatsAppAgentReplyJob::dispatch((int) $created->id);
+            $handledAsOptOut = $this->handleProspectingInbound($created);
+
+            if (! $handledAsOptOut) {
+                GenerateWhatsAppAgentReplyJob::dispatch((int) $created->id);
+            }
+        }
+    }
+
+    /**
+     * Any reply pauses the prospecting cadence; an opt-out also blocks future
+     * messages and is confirmed once. Returns true when the support agent must
+     * not answer this message.
+     */
+    private function handleProspectingInbound(WhatsAppMessage $message): bool
+    {
+        $prospect = WhatsAppProspect::query()
+            ->where('contact_id', $message->contact_id)
+            ->where('whatsapp_instance_id', $message->whatsapp_instance_id)
+            ->latest('id')
+            ->first();
+
+        if (! $prospect || $prospect->status === WhatsAppProspect::STATUS_OPTED_OUT) {
+            return false;
+        }
+
+        $agent = $prospect->agent ?: WhatsAppAgent::activeForType(WhatsAppAgent::TYPE_PROSPECTING);
+        $settings = ProspectingSettings::fromAgent($agent);
+
+        $prospect->forceFill([
+            'last_inbound_at' => now(),
+            'next_send_at' => null,
+        ])->save();
+
+        if (! $settings->isOptOut((string) $message->body)) {
+            $prospect->forceFill([
+                'status' => WhatsAppProspect::STATUS_REPLIED,
+                'error' => null,
+            ])->save();
+
+            return false;
+        }
+
+        $prospect->forceFill([
+            'status' => WhatsAppProspect::STATUS_OPTED_OUT,
+            'opted_out_at' => now(),
+            'next_send_at' => null,
+        ])->save();
+
+        $this->sendOptOutConfirmation($message, $prospect, $agent);
+
+        return true;
+    }
+
+    private function sendOptOutConfirmation(
+        WhatsAppMessage $message,
+        WhatsAppProspect $prospect,
+        ?WhatsAppAgent $agent,
+    ): void {
+        if (! $agent) {
+            return;
+        }
+
+        $confirmation = trim((string) data_get(
+            $agent->config,
+            'opt_out_confirmation',
+            'Pronto! Você não receberá mais mensagens de prospecção. Se precisar falar com a gente, é só chamar.',
+        ));
+
+        if ($confirmation === '') {
+            return;
+        }
+
+        try {
+            $sent = app(SendWhatsAppMessage::class)->handle(
+                $message->contact,
+                $confirmation,
+                $agent->user,
+                $message->instance,
+            );
+
+            $sent->forceFill([
+                'metadata' => array_merge($sent->metadata ?? [], [
+                    'source' => 'prospecting_agent',
+                    'agent_id' => $agent->id,
+                    'prospect_id' => $prospect->id,
+                    'kind' => 'opt_out_confirmation',
+                ]),
+            ])->save();
+        } catch (Throwable $exception) {
+            Log::warning('Falha ao enviar confirmação de opt-out da prospecção.', [
+                'prospect_id' => $prospect->id,
+                'message_id' => $message->id,
+                'error' => $exception->getMessage(),
+            ]);
         }
     }
 

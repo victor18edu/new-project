@@ -88,6 +88,19 @@
                             Conversas
                         </a>
 
+                        <a href="{{ route('web.whatsapp.prospecting.index') }}"
+                           @click="sidebarOpen = false"
+                           @class([
+                               'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition',
+                               'bg-indigo-600 text-white' => request()->routeIs('web.whatsapp.prospecting*', 'web.whatsapp.agent.prospecting*'),
+                               'text-slate-300 hover:bg-white/5 hover:text-white' => ! request()->routeIs('web.whatsapp.prospecting*', 'web.whatsapp.agent.prospecting*'),
+                           ])>
+                            <svg class="size-4 shrink-0 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M6 12l1.5-4.5h9L18 12m-12 0h12m-12 0l-1.5 4.5h15L18 12M9 16.5v2.25m6-2.25v2.25" />
+                            </svg>
+                            Prospecção
+                        </a>
+
                         @can('viewHistory', \App\Models\Contact::class)
                             <a href="{{ route('web.whatsapp.history') }}"
                                @click="sidebarOpen = false"

@@ -19,6 +19,11 @@
             <a href="{{ route('web.whatsapp.connection') }}" class="text-sm font-medium text-indigo-600 hover:text-indigo-500">Conexões WhatsApp</a>
         </div>
 
+        <div class="flex w-fit gap-1 rounded-xl bg-slate-100 p-1 text-sm font-medium">
+            <a href="{{ route('web.whatsapp.agent.edit') }}" class="rounded-lg bg-white px-3 py-2 text-slate-900 shadow-sm">Atendimento</a>
+            <a href="{{ route('web.whatsapp.agent.prospecting.edit') }}" class="rounded-lg px-3 py-2 text-slate-600 hover:text-slate-900">Prospecção</a>
+        </div>
+
         @if (session('status'))
             <div class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{{ session('status') }}</div>
         @endif

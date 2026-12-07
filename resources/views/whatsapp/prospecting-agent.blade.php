@@ -1,0 +1,204 @@
+@extends('layouts.crm')
+
+@section('title', 'Agente de prospecção — '.config('app.name', 'Laravel'))
+
+@section('header')
+    <h1 class="truncate text-lg font-semibold text-slate-900">Agente de prospecção (IA)</h1>
+    <p class="text-sm text-slate-500">Envio em cadência para leads selecionados; quem responde é o agente de atendimento</p>
+@endsection
+
+@section('content')
+    @php
+        $followUps = $settings->followUps();
+        $fallbackDelays = [24, 72, 168];
+
+        while (count($followUps) < 3) {
+            $followUps[] = [
+                'delay_hours' => $fallbackDelays[count($followUps)] ?? 168,
+                'message' => '',
+            ];
+        }
+
+        $selectedDays = array_map('intval', (array) old('business_days', $settings->businessDays()));
+        $dayLabels = [1 => 'Seg', 2 => 'Ter', 3 => 'Qua', 4 => 'Qui', 5 => 'Sex', 6 => 'Sáb', 7 => 'Dom'];
+        $timezones = [
+            'America/Sao_Paulo' => 'Brasília (America/Sao_Paulo)',
+            'America/Manaus' => 'Manaus (America/Manaus)',
+            'America/Belem' => 'Belém (America/Belem)',
+            'America/Cuiaba' => 'Cuiabá (America/Cuiaba)',
+            'America/Rio_Branco' => 'Rio Branco (America/Rio_Branco)',
+        ];
+    @endphp
+
+    <div class="mx-auto max-w-4xl space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <a href="{{ route('web.whatsapp.prospecting.index') }}" class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-800">
+                <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
+                </svg>
+                Ir para a prospecção
+            </a>
+            <a href="{{ route('web.whatsapp.agent.edit') }}" class="text-sm font-medium text-indigo-600 hover:text-indigo-500">Agente de atendimento</a>
+        </div>
+
+        <div class="flex w-fit gap-1 rounded-xl bg-slate-100 p-1 text-sm font-medium">
+            <a href="{{ route('web.whatsapp.agent.edit') }}" class="rounded-lg px-3 py-2 text-slate-600 hover:text-slate-900">Atendimento</a>
+            <a href="{{ route('web.whatsapp.agent.prospecting.edit') }}" class="rounded-lg bg-white px-3 py-2 text-slate-900 shadow-sm">Prospecção</a>
+        </div>
+
+        @if (session('status'))
+            <div class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{{ session('status') }}</div>
+        @endif
+
+        @if ($errors->any())
+            <div class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                <ul class="list-disc pl-5">
+                    @foreach ($errors->all() as $error)
+                        <li>{{ $error }}</li>
+                    @endforeach
+                </ul>
+            </div>
+        @endif
+
+        <form method="POST" action="{{ route('web.whatsapp.agent.prospecting.update') }}" class="space-y-5">
+            @csrf
+            @method('PUT')
+
+            <section class="rounded-2xl bg-white p-5 shadow-xl shadow-slate-900/5 ring-1 ring-slate-200/80 sm:p-6 space-y-4">
+                <div class="flex items-center justify-between gap-3">
+                    <div>
+                        <h2 class="text-sm font-semibold text-slate-800">Configuração do agente</h2>
+                        <p class="mt-1 text-sm text-slate-500">O agente só envia mensagens. Quando o lead responde, a cadência para e o atendimento assume.</p>
+                    </div>
+                    <label class="inline-flex items-center gap-2 text-sm text-slate-700">
+                        <input type="checkbox" name="is_active" value="1" @checked(old('is_active', $agent->is_active)) class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                        Ativo
+                    </label>
+                </div>
+
+                <div class="grid gap-4 sm:grid-cols-2">
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-slate-600">Nome do agente (remetente)</label>
+                        <input name="name" value="{{ old('name', $agent->name) }}" required maxlength="100" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                    </div>
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-slate-600">Número padrão</label>
+                        <select name="instance_id" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                            <option value="">Primeiro número disponível</option>
+                            @foreach ($instances as $instance)
+                                <option value="{{ $instance->id }}" @selected((string) old('instance_id', $settings->instanceId()) === (string) $instance->id)>
+                                    {{ $instance->label ?: $instance->name }}
+                                </option>
+                            @endforeach
+                        </select>
+                        <p class="mt-1 text-[11px] text-slate-400">Usado como padrão na tela de prospecção.</p>
+                    </div>
+                </div>
+            </section>
+
+            <section class="rounded-2xl bg-white p-5 shadow-xl shadow-slate-900/5 ring-1 ring-slate-200/80 sm:p-6 space-y-4">
+                <h2 class="text-sm font-semibold text-slate-800">Mensagens</h2>
+                <p class="text-sm text-slate-500">
+                    Variáveis disponíveis: <code>{primeiro_nome}</code>, <code>{nome}</code>, <code>{empresa}</code>, <code>{responsavel}</code> e <code>{cidade}</code>.
+                </p>
+
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-slate-600">Primeira mensagem</label>
+                    <textarea name="first_message" rows="4" required maxlength="2000" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">{{ old('first_message', $settings->firstMessage()) }}</textarea>
+                </div>
+
+                <label class="inline-flex items-start gap-2 text-sm text-slate-700">
+                    <input type="checkbox" name="use_ai_for_first_message" value="1" @checked(old('use_ai_for_first_message', $settings->useAiForFirstMessage())) class="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                    <span>
+                        Gerar a primeira mensagem com IA
+                        <span class="block text-[11px] text-slate-400">Uma chamada por lead usando o modelo e a chave do agente de atendimento. Se falhar, usa o texto acima.</span>
+                    </span>
+                </label>
+
+                <div class="space-y-3">
+                    <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500">Follow-ups</h3>
+                    @foreach ($followUps as $index => $followUp)
+                        <div class="grid gap-3 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200/70 sm:grid-cols-[7rem_1fr]">
+                            <div>
+                                <label class="mb-1 block text-xs font-medium text-slate-600">Após (horas)</label>
+                                <input type="number" min="1" max="720" name="follow_ups[{{ $index }}][delay_hours]" value="{{ old("follow_ups.{$index}.delay_hours", $followUp['delay_hours']) }}" required class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                            </div>
+                            <div>
+                                <label class="mb-1 block text-xs font-medium text-slate-600">Mensagem {{ $index + 1 }}</label>
+                                <textarea name="follow_ups[{{ $index }}][message]" rows="2" required maxlength="2000" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">{{ old("follow_ups.{$index}.message", $followUp['message']) }}</textarea>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            </section>
+
+            <section class="rounded-2xl bg-white p-5 shadow-xl shadow-slate-900/5 ring-1 ring-slate-200/80 sm:p-6 space-y-4">
+                <h2 class="text-sm font-semibold text-slate-800">Ritmo e horário</h2>
+
+                <div class="grid gap-4 sm:grid-cols-2">
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-slate-600">Limite por dia (por número)</label>
+                        <input type="number" min="1" max="500" name="daily_cap" value="{{ old('daily_cap', $settings->dailyCap()) }}" required class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                    </div>
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-slate-600">Intervalo entre envios (segundos)</label>
+                        <input type="number" min="10" max="600" name="interval_seconds" value="{{ old('interval_seconds', $settings->intervalSeconds()) }}" required class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                    </div>
+                </div>
+
+                <div>
+                    <span class="mb-2 block text-xs font-medium text-slate-600">Dias de envio</span>
+                    <div class="flex flex-wrap gap-3">
+                        @foreach ($dayLabels as $value => $label)
+                            <label class="inline-flex items-center gap-1.5 text-sm text-slate-700">
+                                <input type="checkbox" name="business_days[]" value="{{ $value }}" @checked(in_array($value, $selectedDays, true)) class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                                {{ $label }}
+                            </label>
+                        @endforeach
+                    </div>
+                </div>
+
+                <div class="grid gap-4 sm:grid-cols-3">
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-slate-600">Início</label>
+                        <input type="time" name="business_start" value="{{ old('business_start', $settings->businessStart()) }}" required class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                    </div>
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-slate-600">Fim</label>
+                        <input type="time" name="business_end" value="{{ old('business_end', $settings->businessEnd()) }}" required class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                    </div>
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-slate-600">Fuso horário</label>
+                        <select name="timezone" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                            @foreach ($timezones as $value => $label)
+                                <option value="{{ $value }}" @selected(old('timezone', $settings->timezone()) === $value)>{{ $label }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                </div>
+            </section>
+
+            <section class="rounded-2xl bg-white p-5 shadow-xl shadow-slate-900/5 ring-1 ring-slate-200/80 sm:p-6 space-y-4">
+                <h2 class="text-sm font-semibold text-slate-800">Opt-out</h2>
+                <p class="text-sm text-slate-500">Quando o lead pedir para sair, a cadência é bloqueada para sempre e ele não volta a aparecer na lista.</p>
+
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-slate-600">Palavras e frases de opt-out (separadas por vírgula)</label>
+                    <textarea name="opt_out_keywords" rows="3" maxlength="1000" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">{{ old('opt_out_keywords', implode(', ', $settings->optOutKeywords())) }}</textarea>
+                    <p class="mt-1 text-[11px] text-slate-400">Palavras isoladas só contam quando são a mensagem inteira; frases contam dentro de mensagens curtas.</p>
+                </div>
+
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-slate-600">Confirmação enviada ao lead</label>
+                    <textarea name="opt_out_confirmation" rows="2" maxlength="500" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">{{ old('opt_out_confirmation', data_get($agent->config, 'opt_out_confirmation', 'Pronto! Você não receberá mais mensagens de prospecção. Se precisar falar com a gente, é só chamar.')) }}</textarea>
+                </div>
+            </section>
+
+            <div class="flex items-center justify-end gap-3">
+                <button type="submit" class="inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2">
+                    Salvar agente
+                </button>
+            </div>
+        </form>
+    </div>
+@endsection
