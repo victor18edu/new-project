@@ -16,10 +16,13 @@ final class OperatorRole
 
     public const OPERATOR = 'sales_rep';
 
+    public const AGENT = 'agent';
+
     public const LABELS = [
         self::ADMIN => 'Administrador',
         self::MANAGER => 'Gerente',
         self::OPERATOR => 'Operador',
+        self::AGENT => 'Agente',
     ];
 
     /** @return array<string, string> */

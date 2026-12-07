@@ -1,0 +1,254 @@
+<?php
+
+namespace App\Jobs;
+
+use App\Actions\SendWhatsAppMessage;
+use App\Models\Contact;
+use App\Models\User;
+use App\Models\WhatsAppAgent;
+use App\Models\WhatsAppAttendance;
+use App\Models\WhatsAppMessage;
+use App\Services\WhatsAppAgent\AgentResponderFactory;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+class GenerateWhatsAppAgentReplyJob implements ShouldQueue
+{
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    public function __construct(public int $messageId) {}
+
+    public function handle(AgentResponderFactory $factory, SendWhatsAppMessage $sender): void
+    {
+        $incoming = WhatsAppMessage::query()
+            ->with(['contact', 'instance'])
+            ->find($this->messageId);
+
+        if (! $incoming
+            || $incoming->direction !== WhatsAppMessage::DIRECTION_INBOUND
+            || $incoming->trashed()) {
+            return;
+        }
+
+        $agent = WhatsAppAgent::activeGlobal();
+
+        if (! $agent) {
+            return;
+        }
+
+        $lock = Cache::lock("whatsapp-agent-reply:{$incoming->id}", 120);
+
+        if (! $lock->get()) {
+            return;
+        }
+
+        try {
+            if ($this->alreadyReplied($incoming)) {
+                return;
+            }
+
+            $agentUser = $this->resolveAgentUser($agent);
+
+            if (! $this->shouldReply($incoming, $agent, $agentUser)) {
+                return;
+            }
+
+            if ($this->isOnCooldown($incoming, $agent, $agentUser)) {
+                return;
+            }
+
+            $context = $this->buildContext($incoming, $agent);
+            $reply = $factory->make($agent)->reply($agent, $incoming, $context);
+
+            if (! is_string($reply) || trim($reply) === '') {
+                $reply = $agent->fallback_message;
+            }
+
+            if (! is_string($reply) || trim($reply) === '') {
+                return;
+            }
+
+            $message = $sender->handle(
+                $incoming->contact,
+                trim($reply),
+                $agentUser,
+                $incoming->instance,
+            );
+
+            $message->forceFill([
+                'metadata' => array_merge($message->metadata ?? [], [
+                    'source' => 'ai_agent',
+                    'agent_id' => $agent->id,
+                    'reply_to_message_id' => $incoming->id,
+                ]),
+            ])->save();
+        } catch (Throwable $exception) {
+            Log::warning('Falha ao gerar resposta automática do WhatsApp.', [
+                'message_id' => $incoming->id,
+                'agent_id' => $agent->id ?? null,
+                'error' => $exception->getMessage(),
+            ]);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function alreadyReplied(WhatsAppMessage $incoming): bool
+    {
+        return WhatsAppMessage::query()
+            ->where('contact_id', $incoming->contact_id)
+            ->where('whatsapp_instance_id', $incoming->whatsapp_instance_id)
+            ->where('direction', WhatsAppMessage::DIRECTION_OUTBOUND)
+            ->where('metadata->reply_to_message_id', $incoming->id)
+            ->exists();
+    }
+
+    private function shouldReply(WhatsAppMessage $incoming, WhatsAppAgent $agent, User $agentUser): bool
+    {
+        $openAttendance = WhatsAppAttendance::query()
+            ->where('contact_id', $incoming->contact_id)
+            ->where('whatsapp_instance_id', $incoming->whatsapp_instance_id)
+            ->open()
+            ->latest('id')
+            ->first();
+
+        if (! $openAttendance) {
+            return (bool) $agent->reply_when_no_human_attendance;
+        }
+
+        // Attendance handled by the agent itself does not block the agent.
+        if ((int) $openAttendance->operator_id === (int) $agentUser->id) {
+            return true;
+        }
+
+        if (! $agent->reply_when_human_inactive) {
+            return false;
+        }
+
+        $lastHumanOutbound = WhatsAppMessage::query()
+            ->where('contact_id', $incoming->contact_id)
+            ->where('whatsapp_instance_id', $incoming->whatsapp_instance_id)
+            ->where('direction', WhatsAppMessage::DIRECTION_OUTBOUND)
+            ->whereNotNull('user_id')
+            ->where('user_id', '!=', $agentUser->id)
+            ->latest('id')
+            ->first();
+
+        $lastActivity = $lastHumanOutbound?->sent_at
+            ?? $lastHumanOutbound?->created_at
+            ?? $openAttendance->started_at
+            ?? $openAttendance->created_at;
+
+        $inactiveFor = $lastActivity instanceof Carbon
+            ? $lastActivity->diffInMinutes(now())
+            : null;
+
+        if ($inactiveFor === null || $inactiveFor < (int) $agent->inactivity_minutes) {
+            return false;
+        }
+
+        DB::transaction(function () use ($openAttendance): void {
+            $fresh = WhatsAppAttendance::query()->whereKey($openAttendance->id)->lockForUpdate()->first();
+
+            if (! $fresh || $fresh->status !== WhatsAppAttendance::STATUS_OPEN) {
+                return;
+            }
+
+            $fresh->update([
+                'status' => WhatsAppAttendance::STATUS_CLOSED,
+                'ended_at' => now(),
+                'outcome_notes' => trim(($fresh->outcome_notes ? $fresh->outcome_notes."\n" : '').'Encerrado automaticamente por inatividade para retomada do agente.'),
+            ]);
+        });
+
+        return true;
+    }
+
+    private function isOnCooldown(WhatsAppMessage $incoming, WhatsAppAgent $agent, User $agentUser): bool
+    {
+        $cooldown = (int) $agent->cooldown_seconds;
+
+        if ($cooldown <= 0) {
+            return false;
+        }
+
+        $lastAgentReply = WhatsAppMessage::query()
+            ->where('contact_id', $incoming->contact_id)
+            ->where('whatsapp_instance_id', $incoming->whatsapp_instance_id)
+            ->where('direction', WhatsAppMessage::DIRECTION_OUTBOUND)
+            ->where('user_id', $agentUser->id)
+            ->latest('id')
+            ->first();
+
+        if (! $lastAgentReply) {
+            return false;
+        }
+
+        $sentAt = $lastAgentReply->sent_at ?? $lastAgentReply->created_at;
+
+        return $sentAt instanceof Carbon && $sentAt->diffInSeconds(now()) < $cooldown;
+    }
+
+    /**
+     * @return array<int, array{role:string,content:string}>
+     */
+    private function buildContext(WhatsAppMessage $incoming, WhatsAppAgent $agent): array
+    {
+        $limit = max(1, min((int) $agent->context_messages, 30));
+
+        $messages = WhatsAppMessage::query()
+            ->where('contact_id', $incoming->contact_id)
+            ->where('whatsapp_instance_id', $incoming->whatsapp_instance_id)
+            ->where('id', '<', $incoming->id)
+            ->latest('id')
+            ->limit($limit)
+            ->get(['direction', 'body'])
+            ->reverse()
+            ->values();
+
+        return $messages->map(function (WhatsAppMessage $message): array {
+            return [
+                'role' => $message->direction === WhatsAppMessage::DIRECTION_INBOUND ? 'user' : 'assistant',
+                'content' => (string) $message->body,
+            ];
+        })->all();
+    }
+
+    private function resolveAgentUser(WhatsAppAgent $agent): User
+    {
+        if ($agent->user_id) {
+            $user = User::query()->find($agent->user_id);
+            if ($user) {
+                return $user;
+            }
+        }
+
+        $user = User::query()->firstOrCreate(
+            ['email' => 'agente-ia@local.test'],
+            [
+                'name' => $agent->name ?: 'Agente IA',
+                'password' => str()->random(40),
+                'role' => 'sales_rep',
+                'is_active' => true,
+            ]
+        );
+
+        if ($user->name !== $agent->name && filled($agent->name)) {
+            $user->forceFill(['name' => $agent->name])->save();
+        }
+
+        if ((int) $agent->user_id !== (int) $user->id) {
+            $agent->forceFill(['user_id' => $user->id])->save();
+        }
+
+        return $user;
+    }
+}

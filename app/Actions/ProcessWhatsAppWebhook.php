@@ -2,6 +2,7 @@
 
 namespace App\Actions;
 
+use App\Jobs\GenerateWhatsAppAgentReplyJob;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Segment;
@@ -416,19 +417,19 @@ final class ProcessWhatsAppWebhook
             return;
         }
 
-        DB::transaction(function () use ($providerMessageId, $normalized, $message, $content, $from): void {
+        $created = DB::transaction(function () use ($providerMessageId, $normalized, $message, $content, $from): ?WhatsAppMessage {
             // A deleted message stays deleted; do not recreate it from a
             // retried webhook delivery.
             if (WhatsAppMessage::withTrashed()
                 ->when($this->instanceId !== null, fn ($query) => $query->where(fn ($q) => $q->where('whatsapp_instance_id', $this->instanceId)->orWhereNull('whatsapp_instance_id')))
                 ->where('provider_message_id', $providerMessageId)
                 ->exists()) {
-                return;
+                return null;
             }
 
             $contact = $this->resolveContact($normalized, $message);
 
-            WhatsAppMessage::create([
+            return WhatsAppMessage::create([
                 'provider_message_id' => $providerMessageId,
                 'contact_id' => $contact->id,
                 'whatsapp_instance_id' => $this->instanceId,
@@ -439,6 +440,10 @@ final class ProcessWhatsAppWebhook
                 'metadata' => ['from' => $from, 'message_type' => $content['type']],
             ]);
         });
+
+        if ($created) {
+            GenerateWhatsAppAgentReplyJob::dispatch((int) $created->id);
+        }
     }
 
     /**
