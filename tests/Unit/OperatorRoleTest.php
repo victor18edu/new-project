@@ -14,6 +14,7 @@ class OperatorRoleTest extends TestCase
             OperatorRole::ADMIN => 'Administrador',
             OperatorRole::MANAGER => 'Gerente',
             OperatorRole::OPERATOR => 'Operador',
+            OperatorRole::AGENT => 'Agente',
         ], OperatorRole::labels());
     }
 

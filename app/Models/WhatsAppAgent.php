@@ -63,4 +63,13 @@ class WhatsAppAgent extends BaseModel
             ->orderBy('id')
             ->first();
     }
+
+    public static function activeForType(string $type): ?self
+    {
+        return static::query()
+            ->where('is_active', true)
+            ->where('type', $type)
+            ->orderBy('id')
+            ->first();
+    }
 }

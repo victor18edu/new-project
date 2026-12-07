@@ -2,19 +2,22 @@
 
 namespace App\Http\Controllers\Web;
 
+use App\Actions\EnsureWhatsAppAgent;
 use App\Http\Controllers\Controller;
-use App\Models\User;
 use App\Models\WhatsAppAgent;
+use App\Models\WhatsAppInstance;
+use App\Support\ProspectingSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class WhatsAppAgentController extends Controller
 {
+    public function __construct(private readonly EnsureWhatsAppAgent $agents) {}
+
     public function edit(): View
     {
-        $agent = $this->resolveAgent();
+        $agent = $this->agents->handle(WhatsAppAgent::TYPE_SUPPORT);
 
         return view('whatsapp.agent', [
             'agent' => $agent,
@@ -39,7 +42,7 @@ class WhatsAppAgentController extends Controller
             'api_key' => ['nullable', 'string', 'max:500'],
         ]);
 
-        $agent = $this->resolveAgent();
+        $agent = $this->agents->handle(WhatsAppAgent::TYPE_SUPPORT);
         $agent->fill([
             'name' => $data['name'],
             'provider' => $data['provider'],
@@ -60,63 +63,75 @@ class WhatsAppAgentController extends Controller
         }
 
         $agent->save();
-
-        $user = $this->resolveAgentUser($agent);
-        if ($user->name !== $agent->name) {
-            $user->forceFill(['name' => $agent->name])->save();
-        }
+        $this->agents->syncUser($agent);
 
         return redirect()->route('web.whatsapp.agent.edit')->with('status', 'Agente salvo com sucesso.');
     }
 
-    private function resolveAgent(): WhatsAppAgent
+    public function editProspecting(): View
     {
-        $agent = WhatsAppAgent::query()->orderBy('id')->first();
+        $agent = $this->agents->handle(WhatsAppAgent::TYPE_PROSPECTING);
 
-        if ($agent) {
-            return $agent;
-        }
-
-        $user = $this->resolveAgentUser();
-
-        return WhatsAppAgent::query()->create([
-            'name' => 'Agente IA',
-            'type' => WhatsAppAgent::TYPE_SUPPORT,
-            'provider' => WhatsAppAgent::PROVIDER_RULES,
-            'is_active' => true,
-            'user_id' => $user->id,
-            'inactivity_minutes' => 15,
-            'reply_when_no_human_attendance' => true,
-            'reply_when_human_inactive' => true,
-            'cooldown_seconds' => 60,
-            'context_messages' => 10,
-            'fallback_message' => 'Olá! Sou o agente virtual. Recebi sua mensagem e vou te ajudar. Se precisar, um atendente humano pode assumir a conversa.',
+        return view('whatsapp.prospecting-agent', [
+            'agent' => $agent,
+            'settings' => ProspectingSettings::fromAgent($agent),
+            'instances' => WhatsAppInstance::query()
+                ->where('is_active', true)
+                ->orderBy('label')
+                ->orderBy('id')
+                ->get(['id', 'name', 'label']),
         ]);
     }
 
-    private function resolveAgentUser(?WhatsAppAgent $agent = null): User
+    public function updateProspecting(Request $request): RedirectResponse
     {
-        if ($agent?->user_id) {
-            $user = User::query()->find($agent->user_id);
-            if ($user) {
-                return $user;
-            }
-        }
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:100'],
+            'is_active' => ['nullable', 'boolean'],
+            'instance_id' => ['nullable', 'integer', 'exists:whatsapp_instances,id'],
+            'first_message' => ['required', 'string', 'max:2000'],
+            'follow_ups' => ['required', 'array', 'max:3'],
+            'follow_ups.*.delay_hours' => ['required', 'integer', 'min:1', 'max:720'],
+            'follow_ups.*.message' => ['required', 'string', 'max:2000'],
+            'daily_cap' => ['required', 'integer', 'min:1', 'max:500'],
+            'interval_seconds' => ['required', 'integer', 'min:10', 'max:600'],
+            'business_days' => ['required', 'array', 'min:1'],
+            'business_days.*' => ['integer', 'between:1,7'],
+            'business_start' => ['required', 'date_format:H:i'],
+            'business_end' => ['required', 'date_format:H:i'],
+            'timezone' => ['nullable', 'string', 'max:64'],
+            'use_ai_for_first_message' => ['nullable', 'boolean'],
+            'opt_out_keywords' => ['nullable', 'string', 'max:1000'],
+            'opt_out_confirmation' => ['nullable', 'string', 'max:500'],
+        ]);
 
-        $user = User::query()->firstOrCreate(
-            ['email' => 'agente-ia@local.test'],
-            [
-                'name' => $agent?->name ?: 'Agente IA',
-                'password' => Str::random(40),
-                'role' => 'sales_rep',
-                'is_active' => true,
-            ]
-        );
+        $agent = $this->agents->handle(WhatsAppAgent::TYPE_PROSPECTING);
+        $config = ProspectingSettings::normalize([
+            'instance_id' => $data['instance_id'] ?? null,
+            'first_message' => $data['first_message'],
+            'follow_ups' => $data['follow_ups'],
+            'daily_cap' => $data['daily_cap'],
+            'interval_seconds' => $data['interval_seconds'],
+            'business_hours' => [
+                'days' => array_map('intval', $data['business_days']),
+                'start' => $data['business_start'],
+                'end' => $data['business_end'],
+                'timezone' => $data['timezone'] ?? 'America/Sao_Paulo',
+            ],
+            'use_ai_for_first_message' => $request->boolean('use_ai_for_first_message'),
+            'opt_out_keywords' => $data['opt_out_keywords'] ?? null,
+            'opt_out_confirmation' => $data['opt_out_confirmation'] ?? null,
+        ]);
 
-        if ($agent && (int) $agent->user_id !== (int) $user->id) {
-            $agent->forceFill(['user_id' => $user->id])->save();
-        }
+        $agent->fill([
+            'name' => $data['name'],
+            'is_active' => $request->boolean('is_active'),
+            'config' => $config,
+        ])->save();
 
-        return $user;
+        $this->agents->syncUser($agent);
+
+        return redirect()->route('web.whatsapp.agent.prospecting.edit')
+            ->with('status', 'Agente de prospecção salvo com sucesso.');
     }
 }

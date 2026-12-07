@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Models\WhatsAppAgent;
 use App\Models\WhatsAppAttendance;
 use App\Models\WhatsAppMessage;
+use App\Models\WhatsAppProspect;
 use App\Services\WhatsAppAgent\AgentResponderFactory;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -38,7 +39,7 @@ class GenerateWhatsAppAgentReplyJob implements ShouldQueue
             return;
         }
 
-        $agent = WhatsAppAgent::activeGlobal();
+        $agent = WhatsAppAgent::activeForType(WhatsAppAgent::TYPE_SUPPORT);
 
         if (! $agent) {
             return;
@@ -66,7 +67,8 @@ class GenerateWhatsAppAgentReplyJob implements ShouldQueue
             }
 
             $context = $this->buildContext($incoming, $agent);
-            $reply = $factory->make($agent)->reply($agent, $incoming, $context);
+            $replyAgent = $this->withProspectingHandoff($agent, $incoming);
+            $reply = $factory->make($replyAgent)->reply($replyAgent, $incoming, $context);
 
             if (! is_string($reply) || trim($reply) === '') {
                 $reply = $agent->fallback_message;
@@ -99,6 +101,33 @@ class GenerateWhatsAppAgentReplyJob implements ShouldQueue
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * When a prospecting lead replies, the support agent takes over. The thread
+     * already carries the outbound messages, so only a short note is needed to
+     * stop it from introducing itself again.
+     */
+    private function withProspectingHandoff(WhatsAppAgent $agent, WhatsAppMessage $incoming): WhatsAppAgent
+    {
+        $hasProspectingHistory = WhatsAppProspect::query()
+            ->where('contact_id', $incoming->contact_id)
+            ->where('whatsapp_instance_id', $incoming->whatsapp_instance_id)
+            ->where('status', WhatsAppProspect::STATUS_REPLIED)
+            ->whereNotNull('last_inbound_at')
+            ->exists();
+
+        if (! $hasProspectingHistory) {
+            return $agent;
+        }
+
+        $note = 'Contexto interno: esta conversa começou com uma abordagem de prospecção enviada pela empresa. '
+            .'O lead respondeu agora. Continue a partir do que já foi conversado, sem se reapresentar.';
+
+        $replyAgent = clone $agent;
+        $replyAgent->system_prompt = trim(($replyAgent->system_prompt ? $replyAgent->system_prompt."\n\n" : '').$note);
+
+        return $replyAgent;
     }
 
     private function alreadyReplied(WhatsAppMessage $incoming): bool
