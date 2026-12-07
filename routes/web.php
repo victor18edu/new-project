@@ -3,6 +3,7 @@
 use App\Http\Controllers\Web\CrmResourceController;
 use App\Http\Controllers\Web\DashboardController;
 use App\Http\Controllers\Web\UserController;
+use App\Http\Controllers\Web\WhatsAppAgentController;
 use App\Http\Controllers\Web\WhatsAppConnectionController;
 use App\Http\Controllers\Web\WhatsAppController;
 use App\Http\Controllers\Web\WhatsAppHistoryController;
@@ -36,6 +37,11 @@ Route::middleware([
         ->name('web.whatsapp.connection.disconnect');
     Route::delete('whatsapp/conexao/{instance}', [WhatsAppConnectionController::class, 'destroy'])
         ->name('web.whatsapp.connection.destroy');
+
+    Route::get('whatsapp/agente', [WhatsAppAgentController::class, 'edit'])
+        ->name('web.whatsapp.agent.edit');
+    Route::put('whatsapp/agente', [WhatsAppAgentController::class, 'update'])
+        ->name('web.whatsapp.agent.update');
 
     Route::get('whatsapp', [WhatsAppInboxController::class, 'index'])
         ->name('web.whatsapp.inbox');

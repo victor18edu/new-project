@@ -1,4 +1,4 @@
-﻿@php
+@php
     $statusLabels = $statusLabels ?? [
         'queued' => 'Na fila',
         'sent' => 'Enviada',
@@ -58,7 +58,10 @@
                 · HTTP {{ data_get($message->metadata, 'provider_status') }}
             @endif
             @if ($message->direction === 'outbound' && $message->sender)
-                · {{ $message->sender->name }}
+                � {{ $message->sender->name }}
+                @if (($message->metadata['source'] ?? null) === 'ai_agent')
+                    <span class="ml-1 inline-flex items-center rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">Agente</span>
+                @endif
             @endif
             @if ($message->edited_at)
                 · @if (($message->metadata['remote_edit'] ?? null) === 'edited')

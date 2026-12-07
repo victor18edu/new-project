@@ -16,6 +16,9 @@
                 </svg>
                 Voltar para a inbox
             </a>
+            <a href="{{ route('web.whatsapp.agent.edit') }}" class="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100">
+                Configurar agente IA
+            </a>
         </div>
 
         <section class="rounded-2xl bg-white p-5 shadow-xl shadow-slate-900/5 ring-1 ring-slate-200/80 sm:p-6">
