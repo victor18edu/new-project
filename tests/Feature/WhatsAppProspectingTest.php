@@ -496,14 +496,17 @@ class WhatsAppProspectingTest extends TestCase
         ]);
     }
 
-    private function whatsappInstance(): WhatsAppInstance
+    /**
+     * @param  array<string, mixed>  $attributes
+     */
+    private function whatsappInstance(array $attributes = []): WhatsAppInstance
     {
-        return WhatsAppInstance::query()->create([
+        return WhatsAppInstance::query()->create(array_merge([
             'name' => 'crm-local',
             'label' => 'Canal Teste Local',
             'is_active' => true,
             'status' => 'open',
-        ]);
+        ], $attributes));
     }
 
     /**
@@ -563,5 +566,69 @@ class WhatsAppProspectingTest extends TestCase
                 'messageTimestamp' => now()->timestamp,
             ],
         ];
+    }
+
+    public function test_manual_start_rejects_a_disconnected_instance(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create(['role' => 'admin']);
+        $this->prospectingAgent();
+        $instance = $this->whatsappInstance(['status' => 'close', 'disconnected_at' => now()]);
+        $contact = $this->contact();
+
+        $this->actingAs($admin)
+            ->post(route('web.whatsapp.prospecting.store'), [
+                'contact_ids' => [$contact->id],
+                'instance_id' => $instance->id,
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('error');
+
+        $this->assertDatabaseCount('whatsapp_prospects', 0);
+        Queue::assertNotPushed(SendProspectingMessageJob::class);
+    }
+
+    public function test_job_pauses_when_instance_is_disconnected(): void
+    {
+        Queue::fake();
+
+        $agent = $this->prospectingAgent();
+        $contact = $this->contact();
+        $instance = $this->whatsappInstance(['status' => 'close', 'disconnected_at' => now()]);
+        $prospect = $this->prospect($agent, $contact, $instance);
+
+        $this->runProspectingJob($prospect);
+
+        $prospect->refresh();
+
+        $this->assertSame(WhatsAppProspect::STATUS_PAUSED, $prospect->status);
+        $this->assertStringContainsString('desconectado', (string) $prospect->error);
+        $this->assertNull($prospect->next_send_at);
+        $this->assertSame(0, WhatsAppMessage::query()->where('direction', WhatsAppMessage::DIRECTION_OUTBOUND)->count());
+        Queue::assertNotPushed(SendWhatsAppMessageJob::class);
+    }
+
+    public function test_resume_rejects_a_disconnected_instance(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create(['role' => 'admin']);
+        $agent = $this->prospectingAgent();
+        $contact = $this->contact();
+        $instance = $this->whatsappInstance(['status' => 'close', 'disconnected_at' => now()]);
+        $prospect = $this->prospect($agent, $contact, $instance, [
+            'status' => WhatsAppProspect::STATUS_PAUSED,
+            'next_send_at' => null,
+        ]);
+
+        $this->actingAs($admin)
+            ->patch(route('web.whatsapp.prospecting.resume', $prospect))
+            ->assertRedirect()
+            ->assertSessionHas('error');
+
+        $prospect->refresh();
+        $this->assertSame(WhatsAppProspect::STATUS_PAUSED, $prospect->status);
+        Queue::assertNotPushed(SendProspectingMessageJob::class);
     }
 }

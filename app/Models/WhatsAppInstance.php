@@ -75,4 +75,15 @@ class WhatsAppInstance extends BaseModel
     {
         return $query->where('is_active', true);
     }
+
+    /**
+     * A number is ready to send only when it is active in the CRM and its
+     * Evolution session is connected (not manually disconnected).
+     */
+    public function isReadyToSend(): bool
+    {
+        return $this->is_active
+            && $this->status === 'open'
+            && $this->disconnected_at === null;
+    }
 }
