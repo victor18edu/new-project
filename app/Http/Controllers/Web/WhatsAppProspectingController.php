@@ -63,13 +63,17 @@ class WhatsAppProspectingController extends Controller
             ->visibleTo($user)
             ->orderBy('label')
             ->orderBy('id')
-            ->get(['id', 'name', 'label']);
+            ->get(['id', 'name', 'label', 'status', 'disconnected_at', 'is_active']);
 
         $defaultInstanceId = $settings->instanceId();
+        $defaultInstance = $instances->firstWhere('id', $defaultInstanceId);
 
-        if ($defaultInstanceId === null || ! $instances->contains('id', $defaultInstanceId)) {
-            $defaultInstanceId = $instances->first()?->id;
+        if ($defaultInstance === null || ! $defaultInstance->isReadyToSend()) {
+            $defaultInstance = $instances->first(fn (WhatsAppInstance $instance): bool => $instance->isReadyToSend());
         }
+
+        $defaultInstanceId = $defaultInstance?->id ?? $instances->first()?->id;
+        $hasConnectedInstance = $instances->contains(fn (WhatsAppInstance $instance): bool => $instance->isReadyToSend());
 
         $prospects = WhatsAppProspect::query()
             ->with(['contact:id,name,whatsapp', 'instance:id,name,label', 'agent:id,name'])
@@ -92,6 +96,7 @@ class WhatsAppProspectingController extends Controller
             'counts' => $counts,
             'instances' => $instances,
             'defaultInstanceId' => $defaultInstanceId,
+            'hasConnectedInstance' => $hasConnectedInstance,
             'search' => $search,
             'operatorId' => $operatorId,
             'categoryId' => $categoryId,
@@ -131,6 +136,10 @@ class WhatsAppProspectingController extends Controller
 
         if ($instance === null) {
             return back()->with('error', 'Número de WhatsApp indisponível para o seu usuário.');
+        }
+
+        if (! $instance->isReadyToSend()) {
+            return back()->with('error', 'O número selecionado não está conectado ao WhatsApp. Conecte-o em "Conexões WhatsApp" antes de iniciar a prospecção.');
         }
 
         $settings = ProspectingSettings::fromAgent($agent);
@@ -215,6 +224,12 @@ class WhatsAppProspectingController extends Controller
         $this->authorizeProspect($request, $prospect);
 
         if ($prospect->status === WhatsAppProspect::STATUS_PAUSED) {
+            $prospect->loadMissing('instance');
+
+            if (! $prospect->instance?->isReadyToSend()) {
+                return back()->with('error', 'Não é possível retomar: o número de WhatsApp está desconectado ou inativo.');
+            }
+
             $prospect->forceFill([
                 'status' => WhatsAppProspect::STATUS_ACTIVE,
                 'next_send_at' => now(),

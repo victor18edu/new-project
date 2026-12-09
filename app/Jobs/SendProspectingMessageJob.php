@@ -54,8 +54,8 @@ class SendProspectingMessageJob implements ShouldQueue
         $settings = ProspectingSettings::fromAgent($agent);
         $instance = $prospect->instance;
 
-        if (! $instance || ! $instance->is_active) {
-            $this->pause($prospect, 'Número de WhatsApp desconectado ou inativo.');
+        if (! $instance || ! $instance->isReadyToSend()) {
+            $this->pause($prospect, 'Número de WhatsApp desconectado ou inativo. Conecte o número para retomar.');
 
             return;
         }

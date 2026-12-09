@@ -48,6 +48,14 @@
             </div>
         @endunless
 
+        @if (! $hasConnectedInstance)
+            <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                Nenhum número de WhatsApp conectado está disponível para envio.
+                <a href="{{ route('web.whatsapp.connection') }}" class="font-semibold underline">Conecte um número</a>
+                antes de iniciar a prospecção.
+            </div>
+        @endif
+
         <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div class="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/80">
                 <p class="text-xs font-medium uppercase tracking-wide text-slate-500">Na cadência</p>
@@ -138,13 +146,16 @@
                             <label for="prospect-instance" class="block text-xs font-medium text-slate-600">Número de envio</label>
                             <select id="prospect-instance" name="instance_id" required class="mt-1 block w-56 rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
                                 @forelse ($instances as $instance)
-                                    <option value="{{ $instance->id }}" @selected((string) $instance->id === (string) $defaultInstanceId)>
-                                        {{ $instance->label ?: $instance->name }}
+                                    <option value="{{ $instance->id }}" @selected((string) $instance->id === (string) $defaultInstanceId) @disabled(! $instance->isReadyToSend())>
+                                        {{ $instance->label ?: $instance->name }}{{ $instance->isReadyToSend() ? '' : ' (desconectado)' }}
                                     </option>
                                 @empty
                                     <option value="">Nenhum número ativo</option>
                                 @endforelse
                             </select>
+                            @if (! $hasConnectedInstance && $instances->isNotEmpty())
+                                <p class="mt-1 text-[11px] text-amber-700">Os números listados estão sem conexão.</p>
+                            @endif
                         </div>
 
                         <label class="inline-flex items-center gap-2 pb-2 text-sm text-slate-700">
@@ -152,7 +163,7 @@
                             Gerar 1ª mensagem com IA
                         </label>
 
-                        <button type="submit" @disabled($instances->isEmpty()) class="inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:bg-slate-300">
+                        <button type="submit" @disabled(! $hasConnectedInstance) class="inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:bg-slate-300">
                             Iniciar prospecção
                         </button>
                     </div>
@@ -209,7 +220,7 @@
                     <p class="text-xs text-slate-500">
                         A cadência respeita horário comercial em {{ $settings->timezone() }}. Contatos em opt-out nunca voltam à lista.
                     </p>
-                    <button type="submit" @disabled($instances->isEmpty()) class="inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:bg-slate-300">
+                    <button type="submit" @disabled(! $hasConnectedInstance) class="inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:bg-slate-300">
                         Iniciar prospecção
                     </button>
                 </div>
