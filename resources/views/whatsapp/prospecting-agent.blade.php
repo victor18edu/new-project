@@ -97,6 +97,18 @@
             </section>
 
             <section class="rounded-2xl bg-white p-5 shadow-xl shadow-slate-900/5 ring-1 ring-slate-200/80 sm:p-6 space-y-4">
+                <div>
+                    <h2 class="text-sm font-semibold text-slate-800">Prompt do agente (IA)</h2>
+                    <p class="mt-1 text-sm text-slate-500">Usado quando a 1ª mensagem for gerada por IA. O catálogo de serviços cadastrados é anexado automaticamente pelo sistema (fonte de verdade).</p>
+                </div>
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-slate-600">Prompt do sistema</label>
+                    <textarea name="system_prompt" rows="10" maxlength="5000" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500" placeholder="Ex.: Você é assistente de prospecção da Evolution...">{{ old('system_prompt', $agent->system_prompt) }}</textarea>
+                    <p class="mt-1 text-[11px] text-slate-400">Se vazio, o sistema usa um prompt padrão de prospecção. Limite: 5000 caracteres.</p>
+                </div>
+            </section>
+
+            <section class="rounded-2xl bg-white p-5 shadow-xl shadow-slate-900/5 ring-1 ring-slate-200/80 sm:p-6 space-y-4">
                 <h2 class="text-sm font-semibold text-slate-800">Mensagens</h2>
                 <p class="text-sm text-slate-500">
                     Variáveis disponíveis: <code>{primeiro_nome}</code>, <code>{nome}</code>, <code>{empresa}</code>, <code>{responsavel}</code> e <code>{cidade}</code>.

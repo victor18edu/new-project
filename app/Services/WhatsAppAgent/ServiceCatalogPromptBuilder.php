@@ -28,6 +28,8 @@ class ServiceCatalogPromptBuilder
         $lines = [
             '# CATÁLOGO DE PRODUTOS/SERVIÇOS CADASTRADOS (FONTE DE VERDADE)',
             'Use SOMENTE os itens abaixo para falar sobre produtos, serviços, preços e condições.',
+            'Responda estritamente com os dados cadastrados (nome, categoria, descrição, preço e tipo). Não acrescente benefícios, funcionalidades, exemplos, prazos, comparações, tecnologias ou promessas que não estejam no cadastro.',
+            'Não mencione nem sugira serviços que não estejam neste catálogo.',
             'Se o cliente pedir algo que não esteja neste catálogo, diga claramente que não tem essa informação no sistema e ofereça encaminhar para um atendente humano.',
             'Nunca invente serviços, preços, prazos, resultados, funcionalidades ou condições.',
             '',
@@ -35,7 +37,7 @@ class ServiceCatalogPromptBuilder
 
         if ($services->isEmpty()) {
             $lines[] = 'Nenhum produto/serviço cadastrado no sistema no momento.';
-            $lines[] = 'Responda apenas que a Evolution desenvolve sistemas sob demanda e pergunte qual é a necessidade do contato. Não liste serviços ou preços.';
+            $lines[] = 'Responda apenas que não há serviços cadastrados no momento e ofereça atendente humano. Não invente serviços ou preços.';
 
             return implode("\n", $lines);
         }

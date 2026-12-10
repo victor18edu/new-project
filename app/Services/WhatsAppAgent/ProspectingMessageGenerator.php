@@ -14,6 +14,8 @@ use Throwable;
  */
 class ProspectingMessageGenerator
 {
+    public function __construct(private readonly ServiceCatalogPromptBuilder $catalog = new ServiceCatalogPromptBuilder) {}
+
     public function generate(WhatsAppAgent $agent, Contact $contact, string $baseMessage): ?string
     {
         $supportAgent = WhatsAppAgent::activeForType(WhatsAppAgent::TYPE_SUPPORT);
@@ -28,12 +30,8 @@ class ProspectingMessageGenerator
 
         $contact->loadMissing('company');
 
-        $system = implode(' ', [
-            'Você escreve mensagens curtas de prospecção comercial pelo WhatsApp, em português do Brasil.',
-            'Reescreva a mensagem base de forma natural e personalizada usando apenas os dados fornecidos.',
-            'Não invente preços, prazos, descontos ou promessas. Não use markdown, emojis em excesso, aspas ou listas.',
-            'Máximo de 2 parágrafos curtos. Responda apenas com o texto final da mensagem.',
-        ]);
+        $system = trim((string) ($agent->system_prompt ?: $this->defaultSystemPrompt()));
+        $system .= "\n\n".$this->catalog->build();
 
         $user = implode("\n", [
             'Dados do lead:',
@@ -42,15 +40,17 @@ class ProspectingMessageGenerator
             'Cidade: '.($contact->company?->city ?? 'não informada'),
             'Responsável: '.($contact->assignedUser?->name ?? 'não informado'),
             '',
-            'Mensagem base:',
+            'Mensagem base (use como referência):',
             $baseMessage,
+            '',
+            'Gere apenas o texto final da mensagem.',
         ]);
 
         try {
             $response = Http::baseUrl($baseUrl)
                 ->withToken((string) $apiKey)
                 ->acceptJson()
-                ->timeout(20)
+                ->timeout(25)
                 ->post('/chat/completions', [
                     'model' => $model,
                     'messages' => [
@@ -58,7 +58,7 @@ class ProspectingMessageGenerator
                         ['role' => 'user', 'content' => $user],
                     ],
                     'temperature' => 0.6,
-                    'max_tokens' => 220,
+                    'max_tokens' => 350,
                 ])
                 ->throw();
 
@@ -80,5 +80,17 @@ class ProspectingMessageGenerator
 
             return null;
         }
+    }
+
+    private function defaultSystemPrompt(): string
+    {
+        return implode("\n", [
+            'Você escreve mensagens curtas de prospecção comercial pelo WhatsApp, em português do Brasil.',
+            'Use apenas os dados do lead e o catálogo cadastrado fornecido pelo sistema.',
+            'Não invente serviços, preços, prazos, resultados, funcionalidades ou condições.',
+            'Não mencione serviços que não estejam no catálogo.',
+            'Seja humano e natural, sem markdown, sem listas e sem aspas.',
+            'Máximo de 2 parágrafos curtos. Responda apenas com o texto final da mensagem.',
+        ]);
     }
 }
