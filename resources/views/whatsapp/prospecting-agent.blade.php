@@ -82,6 +82,17 @@
                         <input name="name" value="{{ old('name', $agent->name) }}" required maxlength="100" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
                     </div>
                     <div>
+                        <label class="mb-1 block text-xs font-medium text-slate-600">Provider</label>
+                        <select name="provider" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                            <option value="rules" @selected(old('provider', $agent->provider) === 'rules')>Regras locais (grátis, sem chave)</option>
+                            <option value="groq" @selected(old('provider', $agent->provider) === 'groq')>Groq (free tier, precisa chave)</option>
+                        </select>
+                        <p class="mt-1 text-[11px] text-slate-400">Para conversa natural do Leo, use Groq.</p>
+                    </div>
+                </div>
+
+                <div class="grid gap-4 sm:grid-cols-3">
+                    <div>
                         <label class="mb-1 block text-xs font-medium text-slate-600">Número padrão</label>
                         <select name="instance_id" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
                             <option value="">Primeiro número disponível</option>
@@ -93,18 +104,52 @@
                         </select>
                         <p class="mt-1 text-[11px] text-slate-400">Usado como padrão na tela de prospecção.</p>
                     </div>
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-slate-600">Cooldown (segundos)</label>
+                        <input type="number" min="0" max="3600" name="cooldown_seconds" value="{{ old('cooldown_seconds', $agent->cooldown_seconds ?? 60) }}" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                        <p class="mt-1 text-[11px] text-slate-400">Evita respostas duplicadas em sequência.</p>
+                    </div>
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-slate-600">Contexto (msgs)</label>
+                        <input type="number" min="1" max="30" name="context_messages" value="{{ old('context_messages', $agent->context_messages ?? 10) }}" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                        <p class="mt-1 text-[11px] text-slate-400">Quantidade de mensagens recentes enviadas ao LLM.</p>
+                    </div>
                 </div>
             </section>
 
             <section class="rounded-2xl bg-white p-5 shadow-xl shadow-slate-900/5 ring-1 ring-slate-200/80 sm:p-6 space-y-4">
                 <div>
-                    <h2 class="text-sm font-semibold text-slate-800">Prompt do agente (IA)</h2>
+                    <h2 class="text-sm font-semibold text-slate-800">Prompt e mensagens do Leo</h2>
                     <p class="mt-1 text-sm text-slate-500">Usado nas respostas do Leo (e na 1ª mensagem quando IA estiver ativa). O catálogo de serviços cadastrados e as regras de handoff para a Iris são anexados automaticamente pelo sistema.</p>
                 </div>
                 <div>
                     <label class="mb-1 block text-xs font-medium text-slate-600">Prompt do sistema</label>
-                    <textarea name="system_prompt" rows="10" maxlength="5000" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500" placeholder="Ex.: Você é assistente de prospecção da Evolution...">{{ old('system_prompt', $agent->system_prompt) }}</textarea>
-                    <p class="mt-1 text-[11px] text-slate-400">Se vazio, o sistema usa um prompt padrão de prospecção. Limite: 5000 caracteres.</p>
+                    <textarea name="system_prompt" rows="10" maxlength="5000" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500" placeholder="Ex.: Você é Leo, assistente de prospecção da Evolution...">{{ old('system_prompt', $agent->system_prompt) }}</textarea>
+                    <p class="mt-1 text-[11px] text-slate-400">Se vazio, o sistema usa um prompt padrão de conversa/qualificação. Limite: 5000 caracteres.</p>
+                </div>
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-slate-600">Mensagem de fallback</label>
+                    <textarea name="fallback_message" rows="2" maxlength="2000" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500" placeholder="Ex.: Posso te ajudar com qual dos nossos serviços?">{{ old('fallback_message', $agent->fallback_message) }}</textarea>
+                    <p class="mt-1 text-[11px] text-slate-400">Usada quando a IA não retornar resposta.</p>
+                </div>
+            </section>
+
+            <section class="rounded-2xl bg-white p-5 shadow-xl shadow-slate-900/5 ring-1 ring-slate-200/80 sm:p-6 space-y-4">
+                <h2 class="text-sm font-semibold text-slate-800">LLM (opcional / free tier)</h2>
+                <p class="text-sm text-slate-500">Só necessário se o provider for Groq. Deixe em branco para usar a configuração do <code>.env</code> (<code>GROQ_API_KEY</code>).</p>
+                <div class="grid gap-4 sm:grid-cols-2">
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-slate-600">Modelo</label>
+                        <input name="model" value="{{ old('model', $agent->model) }}" placeholder="llama-3.1-8b-instant" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                    </div>
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-slate-600">Base URL</label>
+                        <input name="base_url" value="{{ old('base_url', $agent->base_url) }}" placeholder="https://api.groq.com/openai/v1" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                    </div>
+                </div>
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-slate-600">API Key (deixe em branco para manter a atual)</label>
+                    <input type="password" name="api_key" autocomplete="new-password" class="w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500" placeholder="gsk_...">
                 </div>
             </section>
 

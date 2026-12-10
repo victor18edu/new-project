@@ -28,7 +28,7 @@ final class EnsureWhatsAppAgent
         $isProspecting = $type === WhatsAppAgent::TYPE_PROSPECTING;
 
         return WhatsAppAgent::query()->create([
-            'name' => $isProspecting ? 'Agente de Prospecção' : 'Agente IA',
+            'name' => $isProspecting ? 'Leo' : 'Agente IA',
             'type' => $type,
             'provider' => WhatsAppAgent::PROVIDER_RULES,
             'is_active' => ! $isProspecting,
@@ -38,7 +38,9 @@ final class EnsureWhatsAppAgent
             'reply_when_human_inactive' => true,
             'cooldown_seconds' => 60,
             'context_messages' => 10,
-            'fallback_message' => 'Olá! Sou o agente virtual. Recebi sua mensagem e vou te ajudar. Se precisar, um atendente humano pode assumir a conversa.',
+            'fallback_message' => $isProspecting
+                ? 'Posso te ajudar com qual dos nossos serviços?'
+                : 'Olá! Sou o agente virtual. Recebi sua mensagem e vou te ajudar. Se precisar, um atendente humano pode assumir a conversa.',
             'config' => $isProspecting ? ProspectingSettings::normalize([]) : null,
         ]);
     }
@@ -73,7 +75,7 @@ final class EnsureWhatsAppAgent
         $user = User::query()->firstOrCreate(
             ['email' => $isProspecting ? 'prospeccao-ia@local.test' : 'agente-ia@local.test'],
             [
-                'name' => $name ?: ($isProspecting ? 'Agente de Prospecção' : 'Agente IA'),
+                'name' => $name ?: ($isProspecting ? 'Leo' : 'Agente IA'),
                 'password' => Str::random(40),
                 'role' => 'sales_rep',
                 'is_active' => true,

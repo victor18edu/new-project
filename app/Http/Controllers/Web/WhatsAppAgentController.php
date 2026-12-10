@@ -87,8 +87,15 @@ class WhatsAppAgentController extends Controller
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100'],
+            'provider' => ['required', 'string', 'in:rules,groq'],
             'is_active' => ['nullable', 'boolean'],
             'system_prompt' => ['nullable', 'string', 'max:5000'],
+            'fallback_message' => ['nullable', 'string', 'max:2000'],
+            'cooldown_seconds' => ['required', 'integer', 'min:0', 'max:3600'],
+            'context_messages' => ['required', 'integer', 'min:1', 'max:30'],
+            'model' => ['nullable', 'string', 'max:120'],
+            'base_url' => ['nullable', 'string', 'max:255'],
+            'api_key' => ['nullable', 'string', 'max:500'],
             'instance_id' => ['nullable', 'integer', 'exists:whatsapp_instances,id'],
             'first_message' => ['required', 'string', 'max:2000'],
             'follow_ups' => ['required', 'array', 'max:3'],
@@ -126,10 +133,22 @@ class WhatsAppAgentController extends Controller
 
         $agent->fill([
             'name' => $data['name'],
+            'provider' => $data['provider'],
             'is_active' => $request->boolean('is_active'),
             'system_prompt' => $data['system_prompt'] ?? null,
+            'fallback_message' => $data['fallback_message'] ?? null,
+            'cooldown_seconds' => $data['cooldown_seconds'],
+            'context_messages' => $data['context_messages'],
+            'model' => $data['model'] ?? null,
+            'base_url' => $data['base_url'] ?? null,
             'config' => $config,
-        ])->save();
+        ]);
+
+        if (filled($data['api_key'] ?? null)) {
+            $agent->api_key = $data['api_key'];
+        }
+
+        $agent->save();
 
         $this->agents->syncUser($agent);
 
