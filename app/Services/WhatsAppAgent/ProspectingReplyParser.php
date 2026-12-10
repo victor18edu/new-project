@@ -30,7 +30,7 @@ final class ProspectingReplyParser
         $content = preg_replace('/\[\[HANDOFF[^\]]*\]\]/i', '', $content) ?? $content;
         $content = trim($content);
 
-        $handoff = $products !== [];
+        $handoff = $products !== [] && $this->looksLikePassover($content);
 
         return [
             'handoff' => $handoff,
@@ -38,5 +38,12 @@ final class ProspectingReplyParser
             'summary' => $summary,
             'message' => $content,
         ];
+    }
+
+    private function looksLikePassover(string $content): bool
+    {
+        $normalized = mb_strtolower($content);
+
+        return str_contains($normalized, 'iris');
     }
 }
