@@ -41,6 +41,7 @@ class ServiceCatalogPromptBuilderTest extends TestCase
         $this->assertStringContainsString('Use SOMENTE os itens abaixo', $text);
         $this->assertStringContainsString('Nunca invente', $text);
         $this->assertStringContainsString('não tem essa informação no sistema', $text);
+        $this->assertStringContainsString('Não mencione nem sugira serviços que não estejam neste catálogo.', $text);
     }
 
     public function test_render_when_empty_returns_no_inventory_message(): void
@@ -50,7 +51,7 @@ class ServiceCatalogPromptBuilderTest extends TestCase
         $text = $builder->render([]);
 
         $this->assertStringContainsString('Nenhum produto/serviço cadastrado no sistema no momento.', $text);
-        $this->assertStringContainsString('a Evolution desenvolve sistemas sob demanda', $text);
-        $this->assertStringContainsString('Não liste serviços ou preços.', $text);
+        $this->assertStringContainsString('não há serviços cadastrados no momento', $text);
+        $this->assertStringContainsString('Não invente serviços ou preços.', $text);
     }
 }

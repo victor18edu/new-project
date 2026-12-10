@@ -88,6 +88,7 @@ class WhatsAppAgentController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'is_active' => ['nullable', 'boolean'],
+            'system_prompt' => ['nullable', 'string', 'max:5000'],
             'instance_id' => ['nullable', 'integer', 'exists:whatsapp_instances,id'],
             'first_message' => ['required', 'string', 'max:2000'],
             'follow_ups' => ['required', 'array', 'max:3'],
@@ -126,6 +127,7 @@ class WhatsAppAgentController extends Controller
         $agent->fill([
             'name' => $data['name'],
             'is_active' => $request->boolean('is_active'),
+            'system_prompt' => $data['system_prompt'] ?? null,
             'config' => $config,
         ])->save();
 
