@@ -228,16 +228,18 @@ class GenerateWhatsAppProspectingReplyJob implements ShouldQueue
     private function withHandoffInstructions(WhatsAppAgent $agent, WhatsAppMessage $incoming, WhatsAppProspect $prospect): WhatsAppAgent
     {
         $name = $incoming->contact?->name ?: 'cliente';
-        $note = implode("\n", [
+        $custom = trim((string) ($agent->system_prompt ?? ''));
+
+        $base = implode("\n", [
+            'Você é Leo, assistente de prospecção da Evolution no WhatsApp (PT-BR, tom humano e profissional).',
+            'Você já enviou a primeira mensagem e o cliente respondeu. Seu papel agora é conversar, entender a necessidade e apresentar os serviços/produtos do catálogo cadastrado.',
             '',
-            '# CONTEXTO DE PROSPECÇÃO (INTERNO)',
-            'Você é Leo, agente de prospecção da empresa. Você já enviou a primeira mensagem e o cliente respondeu.',
-            'Seu papel agora: conversar de forma humana, entender a necessidade e apresentar os produtos/serviços DO CATÁLOGO quando fizer sentido.',
-            'A primeira mensagem pode citar a Evolution e listar serviços sem detalhes; nas respostas, detalhe apenas o que estiver no catálogo.',
             'Regras:',
             '- Responda em português do Brasil, curto, natural, sem markdown e sem listas longas.',
             '- Use SOMENTE informações do catálogo cadastrado. Não invente preços, prazos, funcionalidades, resultados ou condições.',
-            '- Se o cliente responder de forma genérica ("oi", "fala comigo", "quero um desses", "estou interessado"), continue a conversa e pergunte qual produto/serviço específico ele quer.',
+            '- Na primeira resposta do cliente, cumprimente de forma natural e conduza a conversa para os serviços do catálogo (cite os nomes dos serviços cadastrados de forma simples).',
+            '- Se o cliente responder de forma genérica ("oi", "fala comigo", "quero um desses", "estou interessado"), continue a conversa e pergunte qual produto/serviço específico faz mais sentido para ele.',
+            '- Quando explicar serviços, use apenas nome/descrição/preço/tipo que existirem no catálogo.',
             '- Só faça handoff quando o cliente demonstrar interesse explícito em um ou mais produtos/serviços ESPECÍFICOS do catálogo.',
             '- Quando houver interesse explícito em produto(s) específico(s), responda com uma mensagem curta de passagem para a Iris (assistente de atendimento) e inclua os marcadores internos no FINAL da mensagem.',
             '- Formato de handoff (obrigatório quando for encaminhar):',
@@ -249,19 +251,34 @@ class GenerateWhatsAppProspectingReplyJob implements ShouldQueue
             "Nome do cliente: {$name}.",
         ]);
 
+        if ($custom !== '') {
+            $base .= "\n\n# ORIENTAÇÃO ADICIONAL DO OPERADOR (use apenas se não conflitar com as regras acima)\n".$custom;
+        }
+
         $clone = clone $agent;
-        $clone->system_prompt = trim((string) ($agent->system_prompt ?: $this->defaultPrompt()))."\n".$note;
+        $clone->system_prompt = $base;
+
+        // Fallback: use Groq credentials/config from support/global when prospecting agent has none.
+        $support = WhatsAppAgent::activeForType(WhatsAppAgent::TYPE_SUPPORT);
+        $apiKey = $clone->api_key ?: $support?->api_key ?: config('services.groq.key');
+        $model = $clone->model ?: $support?->model ?: config('services.groq.model');
+        $baseUrl = $clone->base_url ?: $support?->base_url ?: config('services.groq.base_url');
+
+        if ($clone->provider !== WhatsAppAgent::PROVIDER_GROQ && filled($apiKey)) {
+            $clone->provider = WhatsAppAgent::PROVIDER_GROQ;
+        }
+
+        if (blank($clone->api_key) && filled($apiKey)) {
+            $clone->api_key = $apiKey;
+        }
+        if (blank($clone->model) && filled($model)) {
+            $clone->model = $model;
+        }
+        if (blank($clone->base_url) && filled($baseUrl)) {
+            $clone->base_url = $baseUrl;
+        }
 
         return $clone;
-    }
-
-    private function defaultPrompt(): string
-    {
-        return implode("\n", [
-            'Você é Leo, assistente de prospecção da Evolution no WhatsApp (PT-BR, tom humano e profissional).',
-            'Seu objetivo é conversar com o lead, entender a necessidade e identificar interesse em produtos/serviços do catálogo.',
-            'Use somente o catálogo cadastrado. Não invente informações.',
-        ]);
     }
 
     private function fallbackReply(WhatsAppMessage $incoming): string
