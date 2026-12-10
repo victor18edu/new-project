@@ -3,6 +3,7 @@
 namespace App\Actions;
 
 use App\Jobs\GenerateWhatsAppAgentReplyJob;
+use App\Jobs\GenerateWhatsAppProspectingReplyJob;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Segment;
@@ -446,57 +447,99 @@ final class ProcessWhatsAppWebhook
         });
 
         if ($created) {
-            $handledAsOptOut = $this->handleProspectingInbound($created);
+            $handledByProspecting = $this->handleProspectingReply($created);
 
-            if (! $handledAsOptOut) {
+            if (! $handledByProspecting) {
                 GenerateWhatsAppAgentReplyJob::dispatch((int) $created->id);
             }
         }
     }
 
     /**
-     * Any reply pauses the prospecting cadence; an opt-out also blocks future
-     * messages and is confirmed once. Returns true when the support agent must
-     * not answer this message.
+     * Routes an inbound reply for an active prospecting contact.
+     * - Opt-out: blocks forever and confirms.
+     * - Leo conversation active (within 2 business hours): Leo replies; Iris must not intrude.
+     * - Leo conversation timed out (2 business hours, no client reply): mark handoff to Iris;
+     *   no proactive message. This inbound is answered by Iris with context.
      */
-    private function handleProspectingInbound(WhatsAppMessage $message): bool
+    private function handleProspectingReply(WhatsAppMessage $message): bool
     {
-        $prospect = WhatsAppProspect::query()
-            ->where('contact_id', $message->contact_id)
-            ->where('whatsapp_instance_id', $message->whatsapp_instance_id)
-            ->latest('id')
-            ->first();
+        if ($message->direction !== WhatsAppMessage::DIRECTION_INBOUND || blank($message->body)) {
+            return false;
+        }
 
-        if (! $prospect || $prospect->status === WhatsAppProspect::STATUS_OPTED_OUT) {
+        $prospect = $this->findActiveProspect($message);
+
+        if (! $prospect) {
             return false;
         }
 
         $agent = $prospect->agent ?: WhatsAppAgent::activeForType(WhatsAppAgent::TYPE_PROSPECTING);
         $settings = ProspectingSettings::fromAgent($agent);
 
-        $prospect->forceFill([
-            'last_inbound_at' => now(),
-            'next_send_at' => null,
-        ])->save();
+        if ($settings->isOptOut((string) $message->body)) {
+            $this->confirmOptOut($prospect, $message, $agent, $settings);
 
-        if (! $settings->isOptOut((string) $message->body)) {
-            $prospect->forceFill([
-                'status' => WhatsAppProspect::STATUS_REPLIED,
-                'error' => null,
-            ])->save();
-
-            return false;
+            return true;
         }
 
+        $now = $message->sent_at ?? now();
+        $lastInbound = $prospect->last_inbound_at;
+
+        if ($lastInbound !== null && $settings->businessMinutesElapsed($lastInbound, $now) >= 120) {
+            $prospect->forceFill([
+                'status' => WhatsAppProspect::STATUS_HANDED_OFF,
+                'last_inbound_at' => $now,
+                'next_send_at' => null,
+                'metadata' => array_merge($prospect->metadata ?? [], [
+                    'handoff_reason' => 'timeout',
+                    'handoff_at' => now()->toIso8601String(),
+                ]),
+            ])->save();
+
+            GenerateWhatsAppAgentReplyJob::dispatch($message->id);
+
+            return true;
+        }
+
+        // Leo owns the conversation: pause follow-ups and do NOT let Iris intrude.
+        $prospect->forceFill([
+            'status' => WhatsAppProspect::STATUS_ACTIVE,
+            'last_inbound_at' => $now,
+            'next_send_at' => null,
+            'error' => null,
+        ])->save();
+
+        GenerateWhatsAppProspectingReplyJob::dispatch($message->id);
+
+        return true;
+    }
+
+    private function findActiveProspect(WhatsAppMessage $message): ?WhatsAppProspect
+    {
+        return WhatsAppProspect::query()
+            ->where('contact_id', $message->contact_id)
+            ->where('whatsapp_instance_id', $message->whatsapp_instance_id)
+            ->where('status', WhatsAppProspect::STATUS_ACTIVE)
+            ->latest('id')
+            ->first();
+    }
+
+    private function confirmOptOut(
+        WhatsAppProspect $prospect,
+        WhatsAppMessage $message,
+        ?WhatsAppAgent $agent,
+        ProspectingSettings $settings
+    ): void {
         $prospect->forceFill([
             'status' => WhatsAppProspect::STATUS_OPTED_OUT,
-            'opted_out_at' => now(),
+            'last_inbound_at' => $message->sent_at ?? now(),
             'next_send_at' => null,
+            'opted_out_at' => now(),
+            'error' => null,
         ])->save();
 
         $this->sendOptOutConfirmation($message, $prospect, $agent);
-
-        return true;
     }
 
     private function sendOptOutConfirmation(

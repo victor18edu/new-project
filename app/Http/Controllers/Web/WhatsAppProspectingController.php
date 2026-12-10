@@ -53,6 +53,8 @@ class WhatsAppProspectingController extends Controller
                 WhatsAppProspect::STATUS_ACTIVE,
                 WhatsAppProspect::STATUS_PAUSED,
                 WhatsAppProspect::STATUS_OPTED_OUT,
+                WhatsAppProspect::STATUS_REPLIED,
+                WhatsAppProspect::STATUS_HANDED_OFF,
             ]))
             ->orderBy('name')
             ->paginate(25)
@@ -83,7 +85,7 @@ class WhatsAppProspectingController extends Controller
 
         $counts = [
             'pending' => WhatsAppProspect::query()->whereIn('status', [WhatsAppProspect::STATUS_QUEUED, WhatsAppProspect::STATUS_ACTIVE])->count(),
-            'replied' => WhatsAppProspect::query()->where('status', WhatsAppProspect::STATUS_REPLIED)->count(),
+            'replied' => WhatsAppProspect::query()->whereIn('status', [WhatsAppProspect::STATUS_REPLIED, WhatsAppProspect::STATUS_HANDED_OFF])->count(),
             'opted_out' => WhatsAppProspect::query()->where('status', WhatsAppProspect::STATUS_OPTED_OUT)->count(),
             'exhausted' => WhatsAppProspect::query()->where('status', WhatsAppProspect::STATUS_EXHAUSTED)->count(),
         ];
@@ -160,7 +162,13 @@ class WhatsAppProspectingController extends Controller
                 ->where('whatsapp_instance_id', $instance->id)
                 ->first();
 
-            if ($prospect?->status === WhatsAppProspect::STATUS_OPTED_OUT) {
+            if ($prospect && in_array($prospect->status, [
+                WhatsAppProspect::STATUS_OPTED_OUT,
+                WhatsAppProspect::STATUS_REPLIED,
+                WhatsAppProspect::STATUS_HANDED_OFF,
+                WhatsAppProspect::STATUS_ACTIVE,
+                WhatsAppProspect::STATUS_QUEUED,
+            ], true)) {
                 $skipped++;
 
                 continue;
@@ -224,6 +232,10 @@ class WhatsAppProspectingController extends Controller
         $this->authorizeProspect($request, $prospect);
 
         if ($prospect->status === WhatsAppProspect::STATUS_PAUSED) {
+            if ($prospect->last_inbound_at !== null || in_array($prospect->status, [WhatsAppProspect::STATUS_HANDED_OFF, WhatsAppProspect::STATUS_REPLIED, WhatsAppProspect::STATUS_OPTED_OUT], true)) {
+                return back()->with('error', 'Este contato já respondeu ou foi encaminhado e não pode voltar para a cadência.');
+            }
+
             $prospect->loadMissing('instance');
 
             if (! $prospect->instance?->isReadyToSend()) {

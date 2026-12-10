@@ -162,7 +162,7 @@ class WhatsAppProspectingTest extends TestCase
         $this->assertTrue($prospect->next_send_at->equalTo(now()->addHours(72)));
     }
 
-    public function test_inbound_reply_pauses_the_cadence_and_dispatches_support(): void
+    public function test_inbound_reply_pauses_followups_and_dispatches_leo_without_letting_iris_intrude(): void
     {
         Queue::fake();
 
@@ -180,15 +180,16 @@ class WhatsAppProspectingTest extends TestCase
 
         $prospect->refresh();
 
-        $this->assertSame(WhatsAppProspect::STATUS_REPLIED, $prospect->status);
+        $this->assertSame(WhatsAppProspect::STATUS_ACTIVE, $prospect->status);
         $this->assertNotNull($prospect->last_inbound_at);
         $this->assertNull($prospect->next_send_at);
 
         $incoming = WhatsAppMessage::query()->where('provider_message_id', 'MSG-P1')->firstOrFail();
-        Queue::assertPushed(GenerateWhatsAppAgentReplyJob::class, fn (GenerateWhatsAppAgentReplyJob $job): bool => $job->messageId === $incoming->id);
+        Queue::assertPushed(\App\Jobs\GenerateWhatsAppProspectingReplyJob::class, fn (\App\Jobs\GenerateWhatsAppProspectingReplyJob $job): bool => $job->messageId === $incoming->id);
+        Queue::assertNotPushed(GenerateWhatsAppAgentReplyJob::class);
     }
 
-    public function test_support_agent_takes_over_with_the_prospecting_handoff_note(): void
+    public function test_support_agent_takes_over_with_handoff_context_after_timeout(): void
     {
         Queue::fake([SendWhatsAppMessageJob::class]);
 
@@ -199,25 +200,32 @@ class WhatsAppProspectingTest extends TestCase
         $prospect = $this->prospect($agent, $contact, $instance, [
             'status' => WhatsAppProspect::STATUS_ACTIVE,
             'step' => 1,
+            'last_inbound_at' => Carbon::parse('2026-12-04 19:00:00', 'UTC'), // Fri 16:00 BRT; 180 business minutes before Mon 10:00 BRT
+            'metadata' => ['use_ai' => false],
         ]);
 
-        $this->postJson('/api/v1/whatsapp/webhook', $this->webhook('MSG-P2', '5511999999999', 'Oi, quero saber mais'), [
+        $this->postJson('/api/v1/whatsapp/webhook', $this->webhook('MSG-P2', '5511999999999', 'Voltei, quero continuar'), [
             'X-Evolution-Token' => 'webhook-token',
         ])->assertOk();
+
+        $prospect->refresh();
+        $this->assertSame(WhatsAppProspect::STATUS_HANDED_OFF, $prospect->status);
+        $this->assertSame('timeout', data_get($prospect->metadata, 'handoff_reason'));
+
+        $incoming = WhatsAppMessage::query()->where('provider_message_id', 'MSG-P2')->firstOrFail();
 
         $reply = WhatsAppMessage::query()
             ->where('direction', WhatsAppMessage::DIRECTION_OUTBOUND)
             ->where('user_id', $support->user_id)
+            ->latest('id')
             ->first();
 
         $this->assertNotNull($reply);
         $this->assertSame('ai_agent', data_get($reply->metadata, 'source'));
 
-        $incoming = WhatsAppMessage::query()->where('provider_message_id', 'MSG-P2')->firstOrFail();
         $replyAgent = $this->applyHandoffNote($support, $incoming);
-
         $this->assertStringContainsString('prospecção', (string) $replyAgent->system_prompt);
-        $this->assertStringContainsString('sem se reapresentar', (string) $replyAgent->system_prompt);
+        $this->assertStringContainsString('Iris', (string) $replyAgent->system_prompt);
     }
 
     public function test_opt_out_blocks_the_prospect_and_sends_a_single_confirmation(): void
@@ -270,9 +278,11 @@ class WhatsAppProspectingTest extends TestCase
 
         $prospect->refresh();
 
-        $this->assertSame(WhatsAppProspect::STATUS_REPLIED, $prospect->status);
+        $this->assertSame(WhatsAppProspect::STATUS_ACTIVE, $prospect->status);
         $this->assertNull($prospect->opted_out_at);
-        Queue::assertPushed(GenerateWhatsAppAgentReplyJob::class);
+        $this->assertNotNull($prospect->last_inbound_at);
+        Queue::assertPushed(\App\Jobs\GenerateWhatsAppProspectingReplyJob::class);
+        Queue::assertNotPushed(GenerateWhatsAppAgentReplyJob::class);
         Queue::assertNotPushed(SendWhatsAppMessageJob::class);
     }
 
@@ -389,6 +399,149 @@ class WhatsAppProspectingTest extends TestCase
 
         $this->assertSame(0, WhatsAppMessage::query()->where('direction', WhatsAppMessage::DIRECTION_OUTBOUND)->count());
         Queue::assertNotPushed(SendWhatsAppMessageJob::class);
+    }
+
+    public function test_follow_up_job_does_not_send_when_leo_conversation_started(): void
+    {
+        Queue::fake();
+
+        $agent = $this->prospectingAgent();
+        $contact = $this->contact();
+        $instance = $this->whatsappInstance();
+        $prospect = $this->prospect($agent, $contact, $instance, [
+            'status' => WhatsAppProspect::STATUS_ACTIVE,
+            'step' => 1,
+            'attempts' => 1,
+            'last_inbound_at' => now()->subMinutes(5),
+        ]);
+
+        $this->runProspectingJob($prospect, 1);
+
+        $this->assertSame(0, WhatsAppMessage::query()->where('direction', WhatsAppMessage::DIRECTION_OUTBOUND)->count());
+        Queue::assertNotPushed(SendWhatsAppMessageJob::class);
+    }
+
+    public function test_support_job_does_not_intrude_during_active_leo_conversation(): void
+    {
+        Queue::fake([SendWhatsAppMessageJob::class]);
+
+        $support = $this->supportAgent();
+        $agent = $this->prospectingAgent();
+        $contact = $this->contact();
+        $instance = $this->whatsappInstance();
+        $this->prospect($agent, $contact, $instance, [
+            'status' => WhatsAppProspect::STATUS_ACTIVE,
+            'step' => 0,
+            'last_inbound_at' => now()->subMinutes(2),
+        ]);
+
+        $incoming = $this->inboundMessage($contact, $instance, 'Quero saber mais');
+
+        $this->runSupportJob($incoming);
+
+        $this->assertSame(0, WhatsAppMessage::query()
+            ->where('direction', WhatsAppMessage::DIRECTION_OUTBOUND)
+            ->where('user_id', $support->user_id)
+            ->count());
+    }
+
+    public function test_leo_reply_job_sends_normal_reply_without_handoff(): void
+    {
+        Queue::fake([SendWhatsAppMessageJob::class]);
+        \Illuminate\Support\Facades\Http::fake([
+            'https://api.groq.test/*' => \Illuminate\Support\Facades\Http::response([
+                'choices' => [['message' => ['content' => 'Legal! Qual desses serviços faz mais sentido para você?'], 'finish_reason' => 'stop']],
+            ], 200),
+        ]);
+        config()->set('services.groq.key', 'test-key');
+        config()->set('services.groq.base_url', 'https://api.groq.test/openai/v1');
+        config()->set('services.groq.model', 'test-model');
+
+        $support = $this->supportAgent();
+        $agent = $this->prospectingAgent(['provider' => WhatsAppAgent::PROVIDER_GROQ]);
+        $agent->forceFill(['provider' => WhatsAppAgent::PROVIDER_GROQ])->save();
+        $contact = $this->contact();
+        $instance = $this->whatsappInstance();
+        $prospect = $this->prospect($agent, $contact, $instance, [
+            'status' => WhatsAppProspect::STATUS_ACTIVE,
+            'step' => 0,
+            'last_inbound_at' => now()->subMinutes(1),
+        ]);
+        $incoming = $this->inboundMessage($contact, $instance, 'Oi, quero saber mais');
+
+        (new \App\Jobs\GenerateWhatsAppProspectingReplyJob($incoming->id))->handle(
+            app(\App\Services\WhatsAppAgent\AgentResponderFactory::class),
+            app(\App\Actions\SendWhatsAppMessage::class),
+            app(\App\Services\WhatsAppAgent\ProspectingReplyParser::class),
+        );
+
+        $prospect->refresh();
+        $this->assertSame(WhatsAppProspect::STATUS_ACTIVE, $prospect->status);
+
+        $reply = WhatsAppMessage::query()->where('direction', WhatsAppMessage::DIRECTION_OUTBOUND)->where('metadata->source', 'prospecting_agent')->latest('id')->first();
+        $this->assertNotNull($reply);
+        $this->assertStringContainsString('Qual desses serviços', (string) $reply->body);
+        $this->assertSame('prospecting_agent', data_get($reply->metadata, 'source'));
+        $this->assertNull(data_get($reply->metadata, 'kind'));
+
+        $iris = WhatsAppMessage::query()->where('direction', WhatsAppMessage::DIRECTION_OUTBOUND)->where('user_id', $support->user_id)->count();
+        $this->assertSame(0, $iris);
+    }
+
+    public function test_leo_reply_job_hands_off_to_iris_when_specific_product_interest_confirmed(): void
+    {
+        Queue::fake([SendWhatsAppMessageJob::class]);
+        \Illuminate\Support\Facades\Http::fake([
+            'https://api.groq.test/*' => \Illuminate\Support\Facades\Http::sequence()
+                ->push([
+                    'choices' => [['message' => ['content' => "Espera só um instante que vou te passar para a Iris.\n[[HANDOFF_PRODUCTS: Site Estatico]]\n[[HANDOFF_SUMMARY: cliente quer site estático]]"], 'finish_reason' => 'stop']],
+                ], 200)
+                ->push([
+                    'choices' => [['message' => ['content' => 'Olá! Sou a Iris, assistente virtual de atendimento. Vi que você tem interesse no Site Estatico. Tem alguma dúvida ou podemos continuar com o atendimento?'], 'finish_reason' => 'stop']],
+                ], 200),
+        ]);
+        config()->set('services.groq.key', 'test-key');
+        config()->set('services.groq.base_url', 'https://api.groq.test/openai/v1');
+        config()->set('services.groq.model', 'test-model');
+
+        $support = $this->supportAgent();
+        $agent = $this->prospectingAgent();
+        $agent->forceFill(['provider' => WhatsAppAgent::PROVIDER_GROQ])->save();
+        $support->forceFill(['provider' => WhatsAppAgent::PROVIDER_GROQ])->save();
+        $contact = $this->contact();
+        $instance = $this->whatsappInstance();
+        $prospect = $this->prospect($agent, $contact, $instance, [
+            'status' => WhatsAppProspect::STATUS_ACTIVE,
+            'step' => 0,
+            'last_inbound_at' => now()->subMinutes(1),
+        ]);
+        $incoming = $this->inboundMessage($contact, $instance, 'Quero o site estático');
+
+        (new \App\Jobs\GenerateWhatsAppProspectingReplyJob($incoming->id))->handle(
+            app(\App\Services\WhatsAppAgent\AgentResponderFactory::class),
+            app(\App\Actions\SendWhatsAppMessage::class),
+            app(\App\Services\WhatsAppAgent\ProspectingReplyParser::class),
+        );
+
+        $prospect->refresh();
+        $this->assertSame(WhatsAppProspect::STATUS_HANDED_OFF, $prospect->status);
+        $this->assertSame('product_interest', data_get($prospect->metadata, 'handoff_reason'));
+        $this->assertSame(['Site Estatico'], data_get($prospect->metadata, 'handoff_products'));
+
+        $messages = WhatsAppMessage::query()->where('direction', WhatsAppMessage::DIRECTION_OUTBOUND)->orderBy('id')->get();
+        $this->assertCount(2, $messages);
+
+        $leo = $messages[0];
+        $this->assertSame('prospecting_agent', data_get($leo->metadata, 'source'));
+        $this->assertSame('handoff_passover', data_get($leo->metadata, 'kind'));
+        $this->assertStringContainsString('Iris', (string) $leo->body);
+        $this->assertStringNotContainsString('[[HANDOFF', (string) $leo->body);
+
+        $iris = $messages[1];
+        $this->assertSame('ai_agent', data_get($iris->metadata, 'source'));
+        $this->assertSame('handoff_intro', data_get($iris->metadata, 'kind'));
+        $this->assertSame($support->user_id, $iris->user_id);
+        $this->assertStringContainsString('Iris', (string) $iris->body);
     }
 
     private function runProspectingJob(WhatsAppProspect $prospect, int $step = 0): void

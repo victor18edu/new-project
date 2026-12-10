@@ -45,6 +45,11 @@ class GenerateWhatsAppAgentReplyJob implements ShouldQueue
             return;
         }
 
+        // Leo owns active prospect conversations. Iris must not intrude.
+        if ($this->isProspectOwnedByLeo($incoming)) {
+            return;
+        }
+
         $lock = Cache::lock("whatsapp-agent-reply:{$incoming->id}", 120);
 
         if (! $lock->get()) {
@@ -104,30 +109,55 @@ class GenerateWhatsAppAgentReplyJob implements ShouldQueue
     }
 
     /**
-     * When a prospecting lead replies, the support agent takes over. The thread
-     * already carries the outbound messages, so only a short note is needed to
-     * stop it from introducing itself again.
+     * When a prospecting lead is handed to support, give Iris context so she
+     * continues naturally without re-introducing herself.
      */
     private function withProspectingHandoff(WhatsAppAgent $agent, WhatsAppMessage $incoming): WhatsAppAgent
     {
-        $hasProspectingHistory = WhatsAppProspect::query()
+        $prospect = WhatsAppProspect::query()
             ->where('contact_id', $incoming->contact_id)
             ->where('whatsapp_instance_id', $incoming->whatsapp_instance_id)
-            ->where('status', WhatsAppProspect::STATUS_REPLIED)
+            ->whereIn('status', [WhatsAppProspect::STATUS_REPLIED, WhatsAppProspect::STATUS_HANDED_OFF])
             ->whereNotNull('last_inbound_at')
-            ->exists();
+            ->latest('id')
+            ->first();
 
-        if (! $hasProspectingHistory) {
+        if (! $prospect) {
             return $agent;
         }
 
-        $note = 'Contexto interno: esta conversa começou com uma abordagem de prospecção enviada pela empresa. '
-            .'O lead respondeu agora. Continue a partir do que já foi conversado, sem se reapresentar.';
+        $note = 'Contexto interno: esta conversa começou com uma abordagem de prospecção enviada pela empresa (Leo). '
+            .'O lead foi encaminhado para você (Iris). Continue a partir do que já foi conversado, sem se reapresentar como se fosse o primeiro contato.';
+
+        $products = data_get($prospect->metadata, 'handoff_products');
+        if (is_array($products) && $products !== []) {
+            $note .= ' Interesse específico informado: '.implode(', ', array_map('strval', $products)).'.';
+        }
+
+        $summary = data_get($prospect->metadata, 'handoff_summary');
+        if (is_string($summary) && trim($summary) !== '') {
+            $note .= ' Resumo: '.trim($summary);
+        }
+
+        $reason = data_get($prospect->metadata, 'handoff_reason');
+        if ($reason === 'timeout') {
+            $note .= ' O cliente ficou sem responder por um tempo e retomou agora; responda com contexto e objetividade.';
+        }
 
         $replyAgent = clone $agent;
         $replyAgent->system_prompt = trim(($replyAgent->system_prompt ? $replyAgent->system_prompt."\n\n" : '').$note);
 
         return $replyAgent;
+    }
+
+    private function isProspectOwnedByLeo(WhatsAppMessage $incoming): bool
+    {
+        return WhatsAppProspect::query()
+            ->where('contact_id', $incoming->contact_id)
+            ->where('whatsapp_instance_id', $incoming->whatsapp_instance_id)
+            ->where('status', WhatsAppProspect::STATUS_ACTIVE)
+            ->whereNotNull('last_inbound_at')
+            ->exists();
     }
 
     private function alreadyReplied(WhatsAppMessage $incoming): bool

@@ -210,6 +210,48 @@ final class ProspectingSettings
     }
 
     /**
+     * Counts elapsed minutes that fall inside configured business windows.
+     * Used for Leo conversation timeout (e.g. 2 business hours).
+     */
+    public function businessMinutesElapsed(Carbon $from, ?Carbon $to = null): int
+    {
+        $cursor = $from->copy()->setTimezone($this->timezone());
+        $end = ($to ?? now())->copy()->setTimezone($this->timezone());
+
+        if ($cursor->greaterThanOrEqualTo($end)) {
+            return 0;
+        }
+
+        [$startHour, $startMinute] = $this->timeParts($this->businessStart());
+        [$endHour, $endMinute] = $this->timeParts($this->businessEnd());
+        $minutes = 0;
+
+        $day = $cursor->copy()->startOfDay();
+
+        while ($day->lessThanOrEqualTo($end)) {
+            if (in_array($day->dayOfWeekIso, $this->businessDays(), true)) {
+                $windowStart = $day->copy()->setTime($startHour, $startMinute);
+                $windowEnd = $day->copy()->setTime($endHour, $endMinute);
+
+                $overlapStart = $cursor->greaterThan($windowStart) ? $cursor : $windowStart;
+                $overlapEnd = $end->lessThan($windowEnd) ? $end : $windowEnd;
+
+                if ($overlapStart->lessThan($overlapEnd)) {
+                    $minutes += (int) $overlapStart->diffInMinutes($overlapEnd);
+                }
+            }
+
+            $day = $day->addDay()->startOfDay();
+
+            if ($day->greaterThan($end->copy()->startOfDay())) {
+                break;
+            }
+        }
+
+        return $minutes;
+    }
+
+    /**
      * Next moment a message may be sent, always returned in the application
      * timezone so it can be persisted safely.
      */
