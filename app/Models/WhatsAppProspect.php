@@ -38,6 +38,8 @@ class WhatsAppProspect extends BaseModel
 
     public const STATUS_FAILED = 'failed';
 
+    public const STATUS_HANDED_OFF = 'handed_off';
+
     public const STATUS_LABELS = [
         self::STATUS_QUEUED => 'Na fila',
         self::STATUS_ACTIVE => 'Em cadência',
@@ -46,6 +48,7 @@ class WhatsAppProspect extends BaseModel
         self::STATUS_EXHAUSTED => 'Encerrado',
         self::STATUS_PAUSED => 'Pausado',
         self::STATUS_FAILED => 'Falhou',
+        self::STATUS_HANDED_OFF => 'Encaminhado',
     ];
 
     protected $table = 'whatsapp_prospects';
@@ -88,5 +91,10 @@ class WhatsAppProspect extends BaseModel
     public function isPending(): bool
     {
         return in_array($this->status, [self::STATUS_QUEUED, self::STATUS_ACTIVE], true);
+    }
+
+    public function isInLeoConversation(): bool
+    {
+        return $this->status === self::STATUS_ACTIVE && $this->last_inbound_at !== null;
     }
 }

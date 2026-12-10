@@ -3,8 +3,8 @@
 @section('title', 'Agente de prospecção — '.config('app.name', 'Laravel'))
 
 @section('header')
-    <h1 class="truncate text-lg font-semibold text-slate-900">Agente de prospecção (IA)</h1>
-    <p class="text-sm text-slate-500">Envio em cadência para leads selecionados; quem responde é o agente de atendimento</p>
+    <h1 class="truncate text-lg font-semibold text-slate-900">Agente de prospecção (Leo)</h1>
+    <p class="text-sm text-slate-500">Leo envia a 1ª mensagem, conversa e qualifica. Iris (atendimento) só entra após handoff com interesse específico.</p>
 @endsection
 
 @section('content')
@@ -68,7 +68,7 @@
                 <div class="flex items-center justify-between gap-3">
                     <div>
                         <h2 class="text-sm font-semibold text-slate-800">Configuração do agente</h2>
-                        <p class="mt-1 text-sm text-slate-500">O agente só envia mensagens. Quando o lead responde, a cadência para e o atendimento assume.</p>
+                        <p class="mt-1 text-sm text-slate-500">Leo envia a 1ª mensagem e conduz a conversa. Follow-ups só saem se não houver resposta. A Iris não entra no meio da conversa; ela assume após o Leo identificar interesse explícito em produto(s) específico(s), ou quando o cliente voltar após 2h úteis sem resposta.</p>
                     </div>
                     <label class="inline-flex items-center gap-2 text-sm text-slate-700">
                         <input type="checkbox" name="is_active" value="1" @checked(old('is_active', $agent->is_active)) class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
@@ -99,7 +99,7 @@
             <section class="rounded-2xl bg-white p-5 shadow-xl shadow-slate-900/5 ring-1 ring-slate-200/80 sm:p-6 space-y-4">
                 <div>
                     <h2 class="text-sm font-semibold text-slate-800">Prompt do agente (IA)</h2>
-                    <p class="mt-1 text-sm text-slate-500">Usado quando a 1ª mensagem for gerada por IA. O catálogo de serviços cadastrados é anexado automaticamente pelo sistema (fonte de verdade).</p>
+                    <p class="mt-1 text-sm text-slate-500">Usado nas respostas do Leo (e na 1ª mensagem quando IA estiver ativa). O catálogo de serviços cadastrados e as regras de handoff para a Iris são anexados automaticamente pelo sistema.</p>
                 </div>
                 <div>
                     <label class="mb-1 block text-xs font-medium text-slate-600">Prompt do sistema</label>

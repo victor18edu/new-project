@@ -43,6 +43,11 @@ class SendProspectingMessageJob implements ShouldQueue
             return;
         }
 
+        // Any inbound reply means Leo conversation started; follow-ups must stop.
+        if ($prospect->last_inbound_at !== null || $prospect->status === WhatsAppProspect::STATUS_HANDED_OFF) {
+            return;
+        }
+
         $agent = $prospect->agent ?: WhatsAppAgent::activeForType(WhatsAppAgent::TYPE_PROSPECTING);
 
         if (! $agent || ! $agent->is_active) {
