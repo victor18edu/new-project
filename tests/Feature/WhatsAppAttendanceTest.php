@@ -196,4 +196,31 @@ class WhatsAppAttendanceTest extends TestCase
         $this->getJson('/api/v1/whatsapp-attendances/'.$attendance->id)
             ->assertForbidden();
     }
+
+    public function test_assuming_pending_human_attendance_claims_it(): void
+    {
+        $manager = User::factory()->create(['role' => 'manager']);
+        $contact = Contact::factory()->create(['assigned_user_id' => null]);
+
+        $pending = WhatsAppAttendance::query()->create([
+            'contact_id' => $contact->id,
+            'whatsapp_instance_id' => null,
+            'operator_id' => null,
+            'status' => WhatsAppAttendance::STATUS_PENDING_HUMAN,
+            'started_at' => now()->subMinute(),
+            'metadata' => ['preview' => 'Quero falar com atendente'],
+        ]);
+
+        Sanctum::actingAs($manager, ['*']);
+
+        $this->postJson('/api/v1/contacts/'.$contact->id.'/whatsapp-attendances')
+            ->assertCreated()
+            ->assertJsonPath('data.id', $pending->id)
+            ->assertJsonPath('data.status', WhatsAppAttendance::STATUS_OPEN);
+
+        $pending->refresh();
+        $this->assertSame($manager->id, $pending->operator_id);
+        $this->assertSame(WhatsAppAttendance::STATUS_OPEN, $pending->status);
+        $this->assertSame(1, WhatsAppAttendance::query()->where('contact_id', $contact->id)->count());
+    }
 }

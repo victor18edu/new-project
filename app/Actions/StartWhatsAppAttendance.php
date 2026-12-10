@@ -36,7 +36,34 @@ final class StartWhatsAppAttendance
                     ]);
                 });
 
+            $pending = $contact->whatsappAttendances()
+                ->pendingHuman()
+                ->when(
+                    $instance !== null,
+                    fn ($query) => $query->where(function ($q) use ($instance): void {
+                        $q->where('whatsapp_instance_id', $instance->id)
+                            ->orWhereNull('whatsapp_instance_id');
+                    }),
+                    fn ($query) => $query->whereNull('whatsapp_instance_id'),
+                )
+                ->latest('id')
+                ->lockForUpdate()
+                ->first();
+
             $contact->forceFill(['assigned_user_id' => $operator->id])->save();
+
+            if ($pending) {
+                $pending->update([
+                    'whatsapp_instance_id' => $pending->whatsapp_instance_id ?: $instance?->id,
+                    'operator_id' => $operator->id,
+                    'assigned_by_id' => $assignedBy?->id,
+                    'status' => WhatsAppAttendance::STATUS_OPEN,
+                    'started_at' => now(),
+                    'ended_at' => null,
+                ]);
+
+                return $pending->fresh();
+            }
 
             return $contact->whatsappAttendances()->create([
                 'whatsapp_instance_id' => $instance?->id,

@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Web\CrmResourceController;
 use App\Http\Controllers\Web\DashboardController;
+use App\Http\Controllers\Web\NotificationController;
 use App\Http\Controllers\Web\UserController;
 use App\Http\Controllers\Web\WhatsAppAgentController;
 use App\Http\Controllers\Web\WhatsAppConnectionController;
@@ -23,6 +24,11 @@ Route::middleware([
     Route::get('/dashboard', DashboardController::class)->name('dashboard');
 
     Route::resource('users', UserController::class)->names('web.users');
+
+    Route::get('notifications/{notification}/go', [NotificationController::class, 'go'])
+        ->name('web.notifications.go');
+    Route::post('notifications/read-all', [NotificationController::class, 'readAll'])
+        ->name('web.notifications.read-all');
 
     Route::get('whatsapp/conexao', [WhatsAppConnectionController::class, 'index'])
         ->name('web.whatsapp.connection');

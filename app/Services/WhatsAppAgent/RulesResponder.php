@@ -47,7 +47,7 @@ class RulesResponder implements WhatsAppAgentResponder
         }
 
         if ($this->matches($text, ['humano', 'atendente', 'pessoa', 'suporte'])) {
-            return 'Claro! Vou encaminhar você para um atendente humano. Assim que alguém estiver disponível, você será atendido.';
+            return "Claro! Vou encaminhar você para um atendente humano. Assim que alguém estiver disponível, você será atendido.\n[[HANDOFF_HUMAN: cliente pediu atendente humano]]";
         }
 
         if ($this->matches($text, ['obrigado', 'obrigada', 'valeu'])) {

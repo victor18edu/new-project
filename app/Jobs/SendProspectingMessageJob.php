@@ -72,8 +72,8 @@ class SendProspectingMessageJob implements ShouldQueue
         }
 
         try {
-            if ($this->hasOpenHumanAttendance($prospect)) {
-                $this->pause($prospect, 'Atendimento humano em andamento.');
+            if ($this->hasBlockingHumanAttendance($prospect)) {
+                $this->pause($prospect, 'Aguardando atendimento humano.');
 
                 return;
             }
@@ -280,12 +280,12 @@ class SendProspectingMessageJob implements ShouldQueue
         self::dispatch($prospect->id, $this->step)->delay($when);
     }
 
-    private function hasOpenHumanAttendance(WhatsAppProspect $prospect): bool
+    private function hasBlockingHumanAttendance(WhatsAppProspect $prospect): bool
     {
         return WhatsAppAttendance::query()
             ->where('contact_id', $prospect->contact_id)
             ->where('whatsapp_instance_id', $prospect->whatsapp_instance_id)
-            ->open()
+            ->blockingAgent()
             ->exists();
     }
 

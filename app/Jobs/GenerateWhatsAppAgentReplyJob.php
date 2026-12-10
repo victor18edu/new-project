@@ -9,6 +9,7 @@ use App\Models\WhatsAppAgent;
 use App\Models\WhatsAppAttendance;
 use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppProspect;
+use App\Notifications\WhatsAppHumanHandoffRequested;
 use App\Services\WhatsAppAgent\AgentResponderFactory;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -19,6 +20,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use Throwable;
 
 class GenerateWhatsAppAgentReplyJob implements ShouldQueue
@@ -83,20 +85,40 @@ class GenerateWhatsAppAgentReplyJob implements ShouldQueue
                 return;
             }
 
+            $humanHandoff = $this->parseHumanHandoff((string) $reply);
+            $messageBody = trim((string) $humanHandoff['message']);
+
+            if ($messageBody === '') {
+                $messageBody = trim((string) ($agent->fallback_message ?? ''));
+            }
+
+            if ($messageBody === '') {
+                return;
+            }
+
             $message = $sender->handle(
                 $incoming->contact,
-                trim($reply),
+                $messageBody,
                 $agentUser,
                 $incoming->instance,
             );
 
-            $message->forceFill([
-                'metadata' => array_merge($message->metadata ?? [], [
-                    'source' => 'ai_agent',
-                    'agent_id' => $agent->id,
-                    'reply_to_message_id' => $incoming->id,
-                ]),
-            ])->save();
+            $metadata = array_merge($message->metadata ?? [], [
+                'source' => 'ai_agent',
+                'agent_id' => $agent->id,
+                'reply_to_message_id' => $incoming->id,
+            ]);
+
+            if ($humanHandoff['requested']) {
+                $metadata['kind'] = 'human_handoff';
+                $metadata['handoff_summary'] = $humanHandoff['summary'];
+            }
+
+            $message->forceFill(['metadata' => $metadata])->save();
+
+            if ($humanHandoff['requested']) {
+                $this->requestHumanHandoff($incoming, $agentUser, $humanHandoff['summary'], $messageBody);
+            }
         } catch (Throwable $exception) {
             Log::warning('Falha ao gerar resposta automática do WhatsApp.', [
                 'message_id' => $incoming->id,
@@ -172,6 +194,17 @@ class GenerateWhatsAppAgentReplyJob implements ShouldQueue
 
     private function shouldReply(WhatsAppMessage $incoming, WhatsAppAgent $agent, User $agentUser): bool
     {
+        $pendingHuman = WhatsAppAttendance::query()
+            ->where('contact_id', $incoming->contact_id)
+            ->where('whatsapp_instance_id', $incoming->whatsapp_instance_id)
+            ->pendingHuman()
+            ->latest('id')
+            ->exists();
+
+        if ($pendingHuman) {
+            return false;
+        }
+
         $openAttendance = WhatsAppAttendance::query()
             ->where('contact_id', $incoming->contact_id)
             ->where('whatsapp_instance_id', $incoming->whatsapp_instance_id)
@@ -279,6 +312,81 @@ class GenerateWhatsAppAgentReplyJob implements ShouldQueue
                 'content' => (string) $message->body,
             ];
         })->all();
+    }
+
+    /**
+     * @return array{requested:bool,summary:?string,message:string}
+     */
+    private function parseHumanHandoff(string $content): array
+    {
+        $summary = null;
+        $requested = false;
+
+        if (preg_match('/\[\[HANDOFF_HUMAN(?::\s*(.*?))?\]\]/is', $content, $m)) {
+            $requested = true;
+            $summary = isset($m[1]) ? trim($m[1]) : null;
+            $summary = $summary !== '' ? mb_substr($summary, 0, 500) : null;
+            $content = str_replace($m[0], '', $content);
+        }
+
+        $content = preg_replace('/\[\[HANDOFF_HUMAN[^\]]*\]\]/i', '', $content) ?? $content;
+
+        return [
+            'requested' => $requested,
+            'summary' => $summary,
+            'message' => trim($content),
+        ];
+    }
+
+    private function requestHumanHandoff(WhatsAppMessage $incoming, User $agentUser, ?string $summary, string $messageBody): void
+    {
+        $attendance = DB::transaction(function () use ($incoming, $agentUser, $summary, $messageBody): ?WhatsAppAttendance {
+            $existing = WhatsAppAttendance::query()
+                ->where('contact_id', $incoming->contact_id)
+                ->where('whatsapp_instance_id', $incoming->whatsapp_instance_id)
+                ->blockingAgent()
+                ->lockForUpdate()
+                ->latest('id')
+                ->first();
+
+            if ($existing) {
+                return null;
+            }
+
+            $contactName = trim((string) ($incoming->contact?->name ?? ''));
+            $preview = trim((string) ($incoming->body ?? ''));
+
+            return WhatsAppAttendance::query()->create([
+                'contact_id' => $incoming->contact_id,
+                'whatsapp_instance_id' => $incoming->whatsapp_instance_id,
+                'operator_id' => null,
+                'assigned_by_id' => null,
+                'status' => WhatsAppAttendance::STATUS_PENDING_HUMAN,
+                'started_at' => now(),
+                'outcome_notes' => $summary ?: 'Cliente solicitou atendimento humano.',
+                'metadata' => [
+                    'reason' => 'human_handoff_requested',
+                    'summary' => $summary,
+                    'preview' => mb_substr($preview, 0, 500),
+                    'last_inbound_message_id' => $incoming->id,
+                    'agent_user_id' => $agentUser->id,
+                    'contact_name' => $contactName !== '' ? $contactName : null,
+                    'handoff_message' => mb_substr($messageBody, 0, 500),
+                ],
+            ]);
+        });
+
+        if (! $attendance) {
+            return;
+        }
+
+        $recipients = User::query()
+            ->where('is_active', true)
+            ->get();
+
+        if ($recipients->isNotEmpty()) {
+            Notification::send($recipients, new WhatsAppHumanHandoffRequested($attendance->id));
+        }
     }
 
     private function resolveAgentUser(WhatsAppAgent $agent): User

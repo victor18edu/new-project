@@ -59,17 +59,25 @@
                     </select>
                 </div>
 
+                <div>
+                    <label for="inbox-queue" class="block text-xs font-medium text-slate-600">Fila</label>
+                    <select id="inbox-queue" name="queue" class="mt-1 block w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                        <option value="">Todas as conversas</option>
+                        <option value="pending_human" @selected(($queue ?? '') === 'pending_human')>Aguardando humano</option>
+                    </select>
+                </div>
+
                 <div class="flex items-center justify-between gap-2">
                     <button type="submit" class="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700">
                         Filtrar
                     </button>
-                    @if ($search !== '' || $operatorId !== '' || $categoryId !== '' || $instanceId !== '')
+                    @if ($search !== '' || $operatorId !== '' || $categoryId !== '' || $instanceId !== '' || ($queue ?? '') !== '')
                         <a href="{{ route('web.whatsapp.inbox') }}" class="text-xs font-medium text-slate-500 hover:text-slate-800">Limpar filtros</a>
                     @endif
                 </div>
             </form>
 
-            <div data-sidebar data-sidebar-url="{{ route('web.whatsapp.inbox.sidebar') }}" data-selected-id="{{ $selected?->id ?? 0 }}" data-selected-instance-id="{{ $selectedInstanceId ?? 0 }}" data-q="{{ $search }}" data-operator-id="{{ $operatorId }}" data-category-id="{{ $categoryId }}" data-instance-id="{{ $instanceId }}">
+            <div data-sidebar data-sidebar-url="{{ route('web.whatsapp.inbox.sidebar') }}" data-selected-id="{{ $selected?->id ?? 0 }}" data-selected-instance-id="{{ $selectedInstanceId ?? 0 }}" data-q="{{ $search }}" data-operator-id="{{ $operatorId }}" data-category-id="{{ $categoryId }}" data-instance-id="{{ $instanceId }}" data-queue="{{ $queue ?? '' }}">
                 @include('whatsapp._sidebar_list', ['contacts' => $contacts, 'selected' => $selected, 'selectedInstanceId' => $selectedInstanceId])
             </div>
         </section>
@@ -98,9 +106,13 @@
                     </div>
 
                     <div class="flex flex-wrap items-center gap-2">
-                        @if ($currentAttendance)
+                        @if ($currentAttendance?->isPendingHuman())
+                            <span class="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 ring-1 ring-amber-200">
+                                Aguardando atendimento humano
+                            </span>
+                        @elseif ($currentAttendance)
                             <span class="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200">
-                                Em atendimento @if ($currentAttendance->operator) · {{ $currentAttendance->operator->name }} @endif
+                                Em atendimento @if ($currentAttendance->operator) - {{ $currentAttendance->operator->name }} @endif
                             </span>
                         @else
                             <span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">Sem atendimento ativo</span>
@@ -169,6 +181,7 @@
                     url.searchParams.set('operator_id', sidebar.dataset.operatorId || '');
                     url.searchParams.set('customer_category_id', sidebar.dataset.categoryId || '');
                     url.searchParams.set('instance_id', sidebar.dataset.instanceId || '');
+                    url.searchParams.set('queue', sidebar.dataset.queue || '');
                     url.searchParams.set('selected_id', sidebar.dataset.selectedId || '0');
                     url.searchParams.set('selected_instance_id', sidebar.dataset.selectedInstanceId || '0');
                     const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-Skip-Loading': '1' }, credentials: 'same-origin' });

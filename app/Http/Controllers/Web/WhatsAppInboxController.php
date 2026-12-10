@@ -159,6 +159,7 @@ class WhatsAppInboxController extends Controller
         $operatorId = (string) $request->query('operator_id', '');
         $categoryId = (string) $request->query('customer_category_id', '');
         $instanceId = (string) $request->query('instance_id', '');
+        $queue = (string) $request->query('queue', '');
         $selectedId = (int) $request->query('selected_id', 0);
         $selectedInstanceId = (int) $request->query('selected_instance_id', 0);
 
@@ -174,12 +175,21 @@ class WhatsAppInboxController extends Controller
             ->when($operatorId !== '', fn (Builder $query) => $query->where('contacts.assigned_user_id', $operatorId))
             ->when($categoryId !== '', fn (Builder $query) => $query->where('contacts.customer_category_id', $categoryId))
             ->when($instanceId !== '', fn (Builder $query) => $query->where('conversations.whatsapp_instance_id', $instanceId))
+            ->when($queue === 'pending_human', function (Builder $query): void {
+                $query->whereExists(function ($sub): void {
+                    $sub->selectRaw('1')
+                        ->from('whatsapp_attendances')
+                        ->whereColumn('whatsapp_attendances.contact_id', 'conversations.contact_id')
+                        ->whereColumn('whatsapp_attendances.whatsapp_instance_id', 'conversations.whatsapp_instance_id')
+                        ->where('whatsapp_attendances.status', \App\Models\WhatsAppAttendance::STATUS_PENDING_HUMAN);
+                });
+            })
             ->orderByRaw('COALESCE(latest_message.sent_at, latest_message.created_at) DESC')
             ->orderByDesc('latest_message.id')
             ->orderByDesc('contacts.id')
             ->paginate(15)
             ->withQueryString()
-            ->setPath(route('web.whatsapp.inbox'));
+            ->setPath(route('web.whatsapp.inbox', array_filter(['queue' => $queue ?: null])));
 
         $selected = $selectedId > 0 ? Contact::query()->find($selectedId) : null;
 
@@ -214,6 +224,7 @@ class WhatsAppInboxController extends Controller
         $operatorId = (string) $request->query('operator_id', '');
         $categoryId = (string) $request->query('customer_category_id', '');
         $instanceId = (string) $request->query('instance_id', '');
+        $queue = (string) $request->query('queue', '');
 
         $contacts = $this->conversationQuery($user)
             ->when($search !== '', function (Builder $query) use ($search): void {
@@ -227,6 +238,15 @@ class WhatsAppInboxController extends Controller
             ->when($operatorId !== '', fn (Builder $query) => $query->where('contacts.assigned_user_id', $operatorId))
             ->when($categoryId !== '', fn (Builder $query) => $query->where('contacts.customer_category_id', $categoryId))
             ->when($instanceId !== '', fn (Builder $query) => $query->where('conversations.whatsapp_instance_id', $instanceId))
+            ->when($queue === 'pending_human', function (Builder $query): void {
+                $query->whereExists(function ($sub): void {
+                    $sub->selectRaw('1')
+                        ->from('whatsapp_attendances')
+                        ->whereColumn('whatsapp_attendances.contact_id', 'conversations.contact_id')
+                        ->whereColumn('whatsapp_attendances.whatsapp_instance_id', 'conversations.whatsapp_instance_id')
+                        ->where('whatsapp_attendances.status', \App\Models\WhatsAppAttendance::STATUS_PENDING_HUMAN);
+                });
+            })
             ->orderByRaw('COALESCE(latest_message.sent_at, latest_message.created_at) DESC')
             ->orderByDesc('latest_message.id')
             ->orderByDesc('contacts.id')
@@ -265,8 +285,9 @@ class WhatsAppInboxController extends Controller
         $currentAttendance = $selected !== null && $selectedInstanceId !== null
             ? $selected->whatsappAttendances()
                 ->with('operator:id,name')
-                ->open()
+                ->blockingAgent()
                 ->where('whatsapp_instance_id', $selectedInstanceId)
+                ->latest('id')
                 ->first()
             : null;
 
@@ -279,6 +300,7 @@ class WhatsAppInboxController extends Controller
             'operatorId' => $operatorId,
             'categoryId' => $categoryId,
             'instanceId' => $instanceId,
+            'queue' => $queue,
             'instances' => $instances,
             'defaultInstanceId' => $selectedInstanceId ?: ($instances->first()?->id),
             'operators' => User::query()

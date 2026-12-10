@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'started_at',
     'ended_at',
     'outcome_notes',
+    'metadata',
 ])]
 class WhatsAppAttendance extends BaseModel
 {
@@ -24,12 +25,15 @@ class WhatsAppAttendance extends BaseModel
 
     public const STATUS_OPEN = 'open';
 
+    public const STATUS_PENDING_HUMAN = 'pending_human';
+
     public const STATUS_CLOSED = 'closed';
 
     public const STATUS_TRANSFERRED = 'transferred';
 
     public const STATUS_LABELS = [
         self::STATUS_OPEN => 'Em andamento',
+        self::STATUS_PENDING_HUMAN => 'Aguardando humano',
         self::STATUS_CLOSED => 'Encerrado',
         self::STATUS_TRANSFERRED => 'Transferido',
     ];
@@ -41,6 +45,7 @@ class WhatsAppAttendance extends BaseModel
         return [
             'started_at' => 'datetime',
             'ended_at' => 'datetime',
+            'metadata' => 'array',
         ];
     }
 
@@ -68,5 +73,22 @@ class WhatsAppAttendance extends BaseModel
     protected function open(Builder $query): Builder
     {
         return $query->where('status', self::STATUS_OPEN);
+    }
+
+    #[Scope]
+    protected function pendingHuman(Builder $query): Builder
+    {
+        return $query->where('status', self::STATUS_PENDING_HUMAN);
+    }
+
+    #[Scope]
+    protected function blockingAgent(Builder $query): Builder
+    {
+        return $query->whereIn('status', [self::STATUS_OPEN, self::STATUS_PENDING_HUMAN]);
+    }
+
+    public function isPendingHuman(): bool
+    {
+        return $this->status === self::STATUS_PENDING_HUMAN;
     }
 }

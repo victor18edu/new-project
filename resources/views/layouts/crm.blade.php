@@ -28,14 +28,59 @@
                         @yield('header')
                     </div>
 
-                    <div class="hidden items-center gap-3 sm:flex">
-                        <div class="text-right">
-                            <p class="text-sm font-medium text-slate-800">{{ Auth::user()->name }}</p>
-                            <p class="text-xs text-slate-500">{{ Auth::user()->email }}</p>
+                    @php
+                        $unreadNotifications = Auth::user()->unreadNotifications()->latest()->limit(8)->get();
+                        $unreadCount = Auth::user()->unreadNotifications()->count();
+                    @endphp
+
+                    <div class="flex items-center gap-2 sm:gap-3">
+                        <div class="relative" x-data="{ open: false }" @keydown.escape.window="open = false">
+                            <button type="button" @click="open = !open" class="relative rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" aria-label="Notificações">
+                                <svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75V9a6 6 0 10-12 0v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0" />
+                                </svg>
+                                @if ($unreadCount > 0)
+                                    <span class="absolute -right-0.5 -top-0.5 inline-flex min-w-5 items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">{{ $unreadCount > 99 ? '99+' : $unreadCount }}</span>
+                                @endif
+                            </button>
+
+                            <div x-cloak x-show="open" @click.away="open = false" class="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-xl bg-white shadow-xl ring-1 ring-slate-200 sm:w-96">
+                                <div class="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
+                                    <div>
+                                        <p class="text-sm font-semibold text-slate-900">Notificações</p>
+                                        <p class="text-xs text-slate-500">{{ $unreadCount }} não lida(s)</p>
+                                    </div>
+                                    @if ($unreadCount > 0)
+                                        <form method="POST" action="{{ route('web.notifications.read-all') }}">
+                                            @csrf
+                                            <button type="submit" class="text-xs font-medium text-indigo-600 hover:text-indigo-500">Marcar lidas</button>
+                                        </form>
+                                    @endif
+                                </div>
+
+                                <div class="max-h-96 overflow-y-auto">
+                                    @forelse ($unreadNotifications as $notification)
+                                        <a href="{{ route('web.notifications.go', $notification->id) }}" class="block border-b border-slate-100 px-4 py-3 hover:bg-slate-50">
+                                            <p class="text-sm font-medium text-slate-800">{{ data_get($notification->data, 'title', 'Notificação') }}</p>
+                                            <p class="mt-0.5 line-clamp-2 text-xs text-slate-600">{{ data_get($notification->data, 'body', '') }}</p>
+                                            <p class="mt-1 text-[11px] text-slate-400">{{ $notification->created_at?->diffForHumans() }}</p>
+                                        </a>
+                                    @empty
+                                        <div class="px-4 py-8 text-center text-sm text-slate-500">Nenhuma notificação nova.</div>
+                                    @endforelse
+                                </div>
+                            </div>
                         </div>
-                        <span class="flex size-9 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700">
-                            {{ strtoupper(mb_substr(Auth::user()->name, 0, 1)) }}
-                        </span>
+
+                        <div class="hidden items-center gap-3 sm:flex">
+                            <div class="text-right">
+                                <p class="text-sm font-medium text-slate-800">{{ Auth::user()->name }}</p>
+                                <p class="text-xs text-slate-500">{{ Auth::user()->email }}</p>
+                            </div>
+                            <span class="flex size-9 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700">
+                                {{ strtoupper(mb_substr(Auth::user()->name, 0, 1)) }}
+                            </span>
+                        </div>
                     </div>
                 </header>
 

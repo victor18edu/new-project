@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Models\WhatsAppAttendance;
 use App\Support\CrmResources;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
@@ -43,7 +44,17 @@ class DashboardController extends Controller
             }
         }
 
-        return view('dashboard', ['groups' => $groups]);
+        $pendingHumanAttendances = WhatsAppAttendance::query()
+            ->with(['contact:id,name,whatsapp', 'instance:id,name,label'])
+            ->pendingHuman()
+            ->latest('id')
+            ->limit(10)
+            ->get();
+
+        return view('dashboard', [
+            'groups' => $groups,
+            'pendingHumanAttendances' => $pendingHumanAttendances,
+        ]);
     }
 
     /**

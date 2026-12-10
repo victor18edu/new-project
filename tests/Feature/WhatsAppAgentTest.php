@@ -14,6 +14,7 @@ use App\Models\WhatsAppInstance;
 use App\Models\WhatsAppMessage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
@@ -164,6 +165,75 @@ class WhatsAppAgentTest extends TestCase
         $reply = WhatsAppMessage::query()->where('user_id', $agent->user_id)->latest('id')->first();
         $this->assertNotNull($reply);
         $this->assertSame('ai_agent', $reply->metadata['source'] ?? null);
+    }
+
+    public function test_agent_does_not_reply_when_waiting_for_human(): void
+    {
+        Queue::fake([SendWhatsAppMessageJob::class]);
+        $agent = $this->seedAgent();
+        $contact = $this->contact();
+        $instance = $this->whatsappInstance();
+
+        WhatsAppAttendance::query()->create([
+            'contact_id' => $contact->id,
+            'whatsapp_instance_id' => $instance->id,
+            'operator_id' => null,
+            'status' => WhatsAppAttendance::STATUS_PENDING_HUMAN,
+            'started_at' => now(),
+            'outcome_notes' => 'Cliente pediu humano',
+        ]);
+
+        $incoming = WhatsAppMessage::query()->create([
+            'provider_message_id' => 'MSG-HUMAN-1',
+            'contact_id' => $contact->id,
+            'whatsapp_instance_id' => $instance->id,
+            'direction' => WhatsAppMessage::DIRECTION_INBOUND,
+            'status' => WhatsAppMessage::STATUS_RECEIVED,
+            'body' => 'oi?',
+            'sent_at' => now(),
+        ]);
+
+        (new GenerateWhatsAppAgentReplyJob($incoming->id))->handle(app(\App\Services\WhatsAppAgent\AgentResponderFactory::class), app(\App\Actions\SendWhatsAppMessage::class));
+
+        $this->assertSame(0, WhatsAppMessage::query()->where('direction', WhatsAppMessage::DIRECTION_OUTBOUND)->where('user_id', $agent->user_id)->count());
+        Queue::assertNotPushed(SendWhatsAppMessageJob::class);
+    }
+
+    public function test_human_handoff_marker_creates_pending_attendance_and_notifies_users(): void
+    {
+        Queue::fake([SendWhatsAppMessageJob::class]);
+        Notification::fake();
+
+        $agent = $this->seedAgent();
+        $contact = $this->contact();
+        $instance = $this->whatsappInstance();
+
+        $incoming = WhatsAppMessage::query()->create([
+            'provider_message_id' => 'MSG-HUMAN-2',
+            'contact_id' => $contact->id,
+            'whatsapp_instance_id' => $instance->id,
+            'direction' => WhatsAppMessage::DIRECTION_INBOUND,
+            'status' => WhatsAppMessage::STATUS_RECEIVED,
+            'body' => 'quero falar com humano',
+            'sent_at' => now(),
+        ]);
+
+        (new GenerateWhatsAppAgentReplyJob($incoming->id))->handle(app(\App\Services\WhatsAppAgent\AgentResponderFactory::class), app(\App\Actions\SendWhatsAppMessage::class));
+
+        $reply = WhatsAppMessage::query()->where('direction', WhatsAppMessage::DIRECTION_OUTBOUND)->latest('id')->first();
+        $this->assertNotNull($reply);
+        $this->assertStringContainsString('atendente humano', mb_strtolower((string) $reply->body));
+        $this->assertStringNotContainsString('[[HANDOFF_HUMAN', (string) $reply->body);
+        $this->assertSame('human_handoff', $reply->metadata['kind'] ?? null);
+
+        $attendance = WhatsAppAttendance::query()->where('contact_id', $contact->id)->first();
+        $this->assertNotNull($attendance);
+        $this->assertSame(WhatsAppAttendance::STATUS_PENDING_HUMAN, $attendance->status);
+        $this->assertNull($attendance->operator_id);
+        $this->assertSame('cliente pediu atendente humano', $attendance->metadata['summary'] ?? null);
+        $this->assertSame('quero falar com humano', $attendance->metadata['preview'] ?? null);
+
+        Notification::assertSentTo(User::query()->find($agent->user_id), \App\Notifications\WhatsAppHumanHandoffRequested::class);
     }
 
     private function seedAgent(): WhatsAppAgent

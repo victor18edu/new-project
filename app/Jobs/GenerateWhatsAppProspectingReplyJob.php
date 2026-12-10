@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Actions\SendWhatsAppMessage;
 use App\Models\User;
 use App\Models\WhatsAppAgent;
+use App\Models\WhatsAppAttendance;
 use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppProspect;
 use App\Services\WhatsAppAgent\AgentResponderFactory;
@@ -17,7 +18,10 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
+use App\Notifications\WhatsAppHumanHandoffRequested;
 use Throwable;
 
 class GenerateWhatsAppProspectingReplyJob implements ShouldQueue
@@ -45,6 +49,10 @@ class GenerateWhatsAppProspectingReplyJob implements ShouldQueue
             ->first();
 
         if (! $prospect || $prospect->opted_out_at !== null) {
+            return;
+        }
+
+        if ($this->hasBlockingHumanAttendance($incoming)) {
             return;
         }
 
@@ -91,6 +99,12 @@ class GenerateWhatsAppProspectingReplyJob implements ShouldQueue
 
             if (! is_string($reply) || trim($reply) === '') {
                 $reply = $this->fallbackReply($incoming);
+            }
+
+            $humanHandoff = $this->parseHumanHandoff((string) $reply);
+            if ($humanHandoff['requested']) {
+                $this->handleHumanHandoff($prospect, $incoming, $agentUser, $sender, $humanHandoff['message'], $humanHandoff['summary']);
+                return;
             }
 
             $parsed = $parser->parse($reply);
@@ -349,6 +363,117 @@ class GenerateWhatsAppProspectingReplyJob implements ShouldQueue
         }
 
         return $user;
+    }
+
+    /**
+     * @return array{requested:bool,summary:?string,message:string}
+     */
+    private function parseHumanHandoff(string $content): array
+    {
+        $summary = null;
+        $requested = false;
+
+        if (preg_match('/\[\[HANDOFF_HUMAN(?::\s*(.*?))?\]\]/is', $content, $m)) {
+            $requested = true;
+            $summary = isset($m[1]) ? trim($m[1]) : null;
+            $summary = $summary !== '' ? mb_substr($summary, 0, 500) : null;
+            $content = str_replace($m[0], '', $content);
+        }
+
+        $content = preg_replace('/\[\[HANDOFF_HUMAN[^\]]*\]\]/i', '', $content) ?? $content;
+
+        return [
+            'requested' => $requested,
+            'summary' => $summary,
+            'message' => trim($content),
+        ];
+    }
+
+    private function handleHumanHandoff(
+        WhatsAppProspect $prospect,
+        WhatsAppMessage $incoming,
+        User $agentUser,
+        SendWhatsAppMessage $sender,
+        string $messageBody,
+        ?string $summary,
+    ): void {
+        $messageBody = trim($messageBody);
+        if ($messageBody === '') {
+            $messageBody = 'Vou te encaminhar para um atendente humano. Já sinalizei sua conversa por aqui.';
+        }
+
+        $sent = $sender->handle($incoming->contact, $messageBody, $agentUser, $incoming->instance);
+        $sent->forceFill([
+            'metadata' => array_merge($sent->metadata ?? [], [
+                'source' => 'prospecting_agent',
+                'agent_id' => $prospect->agent_id,
+                'prospect_id' => $prospect->id,
+                'reply_to_message_id' => $incoming->id,
+                'kind' => 'human_handoff',
+                'handoff_summary' => $summary,
+            ]),
+        ])->save();
+
+        $attendance = DB::transaction(function () use ($incoming, $agentUser, $summary, $messageBody): ?WhatsAppAttendance {
+            $existing = WhatsAppAttendance::query()
+                ->where('contact_id', $incoming->contact_id)
+                ->where('whatsapp_instance_id', $incoming->whatsapp_instance_id)
+                ->blockingAgent()
+                ->lockForUpdate()
+                ->latest('id')
+                ->first();
+
+            if ($existing) {
+                return null;
+            }
+
+            return WhatsAppAttendance::query()->create([
+                'contact_id' => $incoming->contact_id,
+                'whatsapp_instance_id' => $incoming->whatsapp_instance_id,
+                'operator_id' => null,
+                'assigned_by_id' => null,
+                'status' => WhatsAppAttendance::STATUS_PENDING_HUMAN,
+                'started_at' => now(),
+                'outcome_notes' => $summary ?: 'Cliente solicitou atendimento humano durante prospecção.',
+                'metadata' => [
+                    'reason' => 'human_handoff_requested',
+                    'summary' => $summary,
+                    'preview' => mb_substr(trim((string) ($incoming->body ?? '')), 0, 500),
+                    'last_inbound_message_id' => $incoming->id,
+                    'agent_user_id' => $agentUser->id,
+                    'handoff_message' => mb_substr($messageBody, 0, 500),
+                ],
+            ]);
+        });
+
+        $prospect->forceFill([
+            'status' => WhatsAppProspect::STATUS_HANDED_OFF,
+            'next_send_at' => null,
+            'error' => null,
+            'metadata' => array_merge($prospect->metadata ?? [], [
+                'handoff_reason' => 'human_requested',
+                'handoff_at' => now()->toIso8601String(),
+                'handoff_summary' => $summary,
+            ]),
+        ])->save();
+
+        if (! $attendance) {
+            return;
+        }
+
+        $recipients = User::query()->where('is_active', true)->get();
+        if ($recipients->isNotEmpty()) {
+            Notification::send($recipients, new WhatsAppHumanHandoffRequested($attendance->id));
+        }
+    }
+
+    private function hasBlockingHumanAttendance(WhatsAppMessage $incoming): bool
+    {
+        return WhatsAppAttendance::query()
+            ->where('contact_id', $incoming->contact_id)
+            ->where('whatsapp_instance_id', $incoming->whatsapp_instance_id)
+            ->blockingAgent()
+            ->exists();
     }
 
     private function resolveSupportUser(WhatsAppAgent $agent): User
