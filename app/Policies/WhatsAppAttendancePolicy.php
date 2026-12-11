@@ -24,7 +24,15 @@ class WhatsAppAttendancePolicy
 
     public function close(User $user, WhatsAppAttendance $attendance): bool
     {
+        if (in_array($attendance->status, [WhatsAppAttendance::STATUS_CLOSED, WhatsAppAttendance::STATUS_TRANSFERRED], true)) {
+            return false;
+        }
+
+        if (OperatorRole::isManager($user)) {
+            return true;
+        }
+
         return $attendance->status === WhatsAppAttendance::STATUS_OPEN
-            && (OperatorRole::isManager($user) || $attendance->operator_id === $user->id);
+            && $attendance->operator_id === $user->id;
     }
 }

@@ -241,4 +241,65 @@ class WhatsAppAttendanceTest extends TestCase
         $this->assertSame(WhatsAppAttendance::STATUS_OPEN, $pending->status);
         $this->assertSame(1, WhatsAppAttendance::query()->where('contact_id', $contact->id)->count());
     }
+
+    public function test_closing_pending_human_attendance_marks_notifications_read_and_resumes_paused_prospect(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+
+        $manager = User::factory()->create(['role' => 'manager']);
+        $contact = Contact::factory()->create();
+        $instance = \App\Models\WhatsAppInstance::create([
+            'name' => 'inst-1',
+            'label' => 'Inst 1',
+            'is_active' => true,
+            'status' => 'open',
+        ]);
+
+        $attendance = WhatsAppAttendance::query()->create([
+            'contact_id' => $contact->id,
+            'whatsapp_instance_id' => $instance->id,
+            'operator_id' => null,
+            'status' => WhatsAppAttendance::STATUS_PENDING_HUMAN,
+            'started_at' => now()->subMinutes(10),
+            'metadata' => ['summary' => 'pedido humano', 'preview' => 'quero atendente'],
+        ]);
+
+        $notificationId = (string) \Illuminate\Support\Str::uuid();
+        \Illuminate\Support\Facades\DB::table('notifications')->insert([
+            'id' => $notificationId,
+            'type' => \App\Notifications\WhatsAppHumanHandoffRequested::class,
+            'notifiable_type' => User::class,
+            'notifiable_id' => $manager->id,
+            'data' => json_encode([
+                'type' => 'whatsapp_human_handoff',
+                'attendance_id' => $attendance->id,
+                'contact_id' => $contact->id,
+                'instance_id' => $instance->id,
+            ]),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $prospect = \App\Models\WhatsAppProspect::query()->create([
+            'contact_id' => $contact->id,
+            'whatsapp_instance_id' => $instance->id,
+            'batch_id' => (string) \Illuminate\Support\Str::uuid(),
+            'status' => \App\Models\WhatsAppProspect::STATUS_PAUSED,
+            'step' => 1,
+            'attempts' => 1,
+            'next_send_at' => null,
+            'error' => 'Aguardando atendimento humano.',
+        ]);
+
+        Sanctum::actingAs($manager, ['*']);
+
+        $this->postJson('/api/v1/whatsapp-attendances/'.$attendance->id.'/close', [
+            'outcome_notes' => 'Resolvido',
+        ])->assertOk()->assertJsonPath('data.status', WhatsAppAttendance::STATUS_CLOSED);
+
+        $this->assertNotNull(\Illuminate\Support\Facades\DB::table('notifications')->where('id', $notificationId)->value('read_at'));
+        $this->assertSame(\App\Models\WhatsAppProspect::STATUS_ACTIVE, $prospect->fresh()->status);
+        $this->assertNull($prospect->fresh()->error);
+        \Illuminate\Support\Facades\Bus::assertDispatched(\App\Jobs\SendProspectingMessageJob::class);
+    }
 }
