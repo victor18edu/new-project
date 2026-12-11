@@ -39,7 +39,7 @@
                 Usuários
             </a>
 
-            @can('viewInbox', \App\Models\Contact::class)
+            @if (Auth::user()?->can('viewInbox', \App\Models\Contact::class) || Auth::user()?->can('manage-whatsapp-agents'))
                 <div x-data="{ whatsappOpen: {{ request()->routeIs('web.whatsapp.*') ? 'true' : 'false' }} }" class="space-y-1">
                     <button type="button"
                             @click="whatsappOpen = !whatsappOpen"
@@ -60,7 +60,7 @@
                     </button>
 
                     <div id="whatsapp-submenu" x-cloak x-show="whatsappOpen" class="ms-4 space-y-1 border-l border-white/10 ps-3">
-                        @if (Auth::user()->role === 'admin')
+                        @can('manage-whatsapp-connection')
                             <a href="{{ route('web.whatsapp.connection') }}"
                                @click="sidebarOpen = false"
                                @class([
@@ -73,33 +73,67 @@
                                 </svg>
                                 Conexão
                             </a>
-                        @endif
+                        @endcan
 
-                        <a href="{{ route('web.whatsapp.inbox') }}"
-                           @click="sidebarOpen = false"
-                           @class([
-                               'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition',
-                               'bg-indigo-600 text-white' => request()->routeIs('web.whatsapp.inbox*'),
-                               'text-slate-300 hover:bg-white/5 hover:text-white' => ! request()->routeIs('web.whatsapp.inbox*'),
-                           ])>
-                            <svg class="size-4 shrink-0 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M20.25 11.25a8.25 8.25 0 01-11.7 7.5L3.75 20.25l1.5-4.8a8.25 8.25 0 1115-4.2z" />
-                            </svg>
-                            Conversas
-                        </a>
+                        @can('manage-whatsapp-agents')
+                            <p class="px-3 pt-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Agentes de IA</p>
 
-                        <a href="{{ route('web.whatsapp.prospecting.index') }}"
-                           @click="sidebarOpen = false"
-                           @class([
-                               'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition',
-                               'bg-indigo-600 text-white' => request()->routeIs('web.whatsapp.prospecting*', 'web.whatsapp.agent.prospecting*'),
-                               'text-slate-300 hover:bg-white/5 hover:text-white' => ! request()->routeIs('web.whatsapp.prospecting*', 'web.whatsapp.agent.prospecting*'),
-                           ])>
-                            <svg class="size-4 shrink-0 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M6 12l1.5-4.5h9L18 12m-12 0h12m-12 0l-1.5 4.5h15L18 12M9 16.5v2.25m6-2.25v2.25" />
-                            </svg>
-                            Prospecção
-                        </a>
+                            <a href="{{ route('web.whatsapp.agent.edit') }}"
+                               @click="sidebarOpen = false"
+                               @class([
+                                   'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition',
+                                   'bg-indigo-600 text-white' => request()->routeIs('web.whatsapp.agent.edit'),
+                                   'text-slate-300 hover:bg-white/5 hover:text-white' => ! request()->routeIs('web.whatsapp.agent.edit'),
+                               ])>
+                                <svg class="size-4 shrink-0 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z" />
+                                </svg>
+                                Agente de atendimento
+                            </a>
+
+                            <a href="{{ route('web.whatsapp.agent.prospecting.edit') }}"
+                               @click="sidebarOpen = false"
+                               @class([
+                                   'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition',
+                                   'bg-indigo-600 text-white' => request()->routeIs('web.whatsapp.agent.prospecting.edit'),
+                                   'text-slate-300 hover:bg-white/5 hover:text-white' => ! request()->routeIs('web.whatsapp.agent.prospecting.edit'),
+                               ])>
+                                <svg class="size-4 shrink-0 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 12l1.5-4.5h9L18 12m-12 0h12m-12 0l-1.5 4.5h15L18 12M9 16.5v2.25m6-2.25v2.25" />
+                                </svg>
+                                Agente de prospecção
+                            </a>
+                        @endcan
+
+                        @can('viewInbox', \App\Models\Contact::class)
+                            <a href="{{ route('web.whatsapp.inbox') }}"
+                               @click="sidebarOpen = false"
+                               @class([
+                                   'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition',
+                                   'bg-indigo-600 text-white' => request()->routeIs('web.whatsapp.inbox*'),
+                                   'text-slate-300 hover:bg-white/5 hover:text-white' => ! request()->routeIs('web.whatsapp.inbox*'),
+                               ])>
+                                <svg class="size-4 shrink-0 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M20.25 11.25a8.25 8.25 0 01-11.7 7.5L3.75 20.25l1.5-4.8a8.25 8.25 0 1115-4.2z" />
+                                </svg>
+                                Conversas
+                            </a>
+                        @endcan
+
+                        @can('viewInbox', \App\Models\Contact::class)
+                            <a href="{{ route('web.whatsapp.prospecting.index') }}"
+                               @click="sidebarOpen = false"
+                               @class([
+                                   'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition',
+                                   'bg-indigo-600 text-white' => request()->routeIs('web.whatsapp.prospecting*'),
+                                   'text-slate-300 hover:bg-white/5 hover:text-white' => ! request()->routeIs('web.whatsapp.prospecting*'),
+                               ])>
+                                <svg class="size-4 shrink-0 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 12l1.5-4.5h9L18 12m-12 0h12m-12 0l-1.5 4.5h15L18 12M9 16.5v2.25m6-2.25v2.25" />
+                                </svg>
+                                Prospecção
+                            </a>
+                        @endcan
 
                         @can('viewHistory', \App\Models\Contact::class)
                             <a href="{{ route('web.whatsapp.history') }}"
@@ -117,7 +151,7 @@
                         @endcan
                     </div>
                 </div>
-            @endcan
+            @endif
         </div>
 
         @foreach (App\Support\CrmResources::grouped() as $group => $definitions)
@@ -138,6 +172,23 @@
                 @endforeach
             </div>
         @endforeach
+
+        @can('view-audit-logs')
+            <div class="space-y-1">
+                <p class="px-3 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Administração</p>
+
+                <a href="{{ route('web.audit-logs.index') }}" @class([
+                    'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition',
+                    'bg-indigo-600 text-white' => request()->routeIs('web.audit-logs.*'),
+                    'text-slate-300 hover:bg-white/5 hover:text-white' => ! request()->routeIs('web.audit-logs.*'),
+                ])>
+                    <svg class="size-4 shrink-0 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6M9 8h6M6.75 3.75h10.5A2.25 2.25 0 0119.5 6v12a2.25 2.25 0 01-2.25 2.25H6.75A2.25 2.25 0 014.5 18V6a2.25 2.25 0 012.25-2.25z" />
+                    </svg>
+                    Auditoria
+                </a>
+            </div>
+        @endcan
     </nav>
 
     <div class="shrink-0 border-t border-white/10 p-3">
