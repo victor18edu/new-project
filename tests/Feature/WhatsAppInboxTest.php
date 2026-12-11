@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Contact;
 use App\Models\User;
+use App\Models\WhatsAppAttendance;
 use App\Models\WhatsAppInstance;
 use App\Models\WhatsAppMessage;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -310,6 +311,34 @@ class WhatsAppInboxTest extends TestCase
             'name' => 'Contato Atribuido',
             'assigned_user_id' => $responsible->id,
         ]);
+    }
+
+    public function test_inbox_shows_pending_human_handoff_details(): void
+    {
+        $user = User::factory()->create(['role' => 'admin']);
+        $instance = $this->instanceFor($user, ['name' => 'meu-numero', 'label' => 'Meu numero']);
+        $contact = $this->contactWithWhatsapp($user, ['name' => 'Contato Handoff']);
+        $this->messageFor($contact, 'Quero falar com um atendente', now(), $instance);
+
+        WhatsAppAttendance::query()->create([
+            'contact_id' => $contact->id,
+            'whatsapp_instance_id' => $instance->id,
+            'status' => WhatsAppAttendance::STATUS_PENDING_HUMAN,
+            'started_at' => now()->subMinutes(5),
+            'metadata' => [
+                'summary' => 'Pedido de atendimento humano',
+                'preview' => 'Quero falar com um atendente',
+                'reason' => 'manual_handoff',
+            ],
+        ]);
+
+        $this->actingAs($user)
+            ->get(route('web.whatsapp.inbox.contact', [$contact, 'instance' => $instance->id]))
+            ->assertOk()
+            ->assertSee('Aguardando atendimento humano')
+            ->assertSee('Pedido de atendimento humano')
+            ->assertSee('Última mensagem do cliente:')
+            ->assertSee('Quero falar com um atendente');
     }
 
     private function defaultInstance(): WhatsAppInstance

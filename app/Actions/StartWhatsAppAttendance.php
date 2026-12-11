@@ -62,6 +62,8 @@ final class StartWhatsAppAttendance
                     'ended_at' => null,
                 ]);
 
+                $this->markHandoffNotificationsAsRead($pending);
+
                 return $pending->fresh();
             }
 
@@ -73,6 +75,27 @@ final class StartWhatsAppAttendance
                 'started_at' => now(),
             ]);
         });
+    }
+
+    private function markHandoffNotificationsAsRead(WhatsAppAttendance $attendance): void
+    {
+        DB::table('notifications')
+            ->whereNull('read_at')
+            ->where('type', \App\Notifications\WhatsAppHumanHandoffRequested::class)
+            ->where(function ($q) use ($attendance): void {
+                $q->where('data->attendance_id', $attendance->id);
+
+                if ($attendance->contact_id && $attendance->whatsapp_instance_id) {
+                    $q->orWhere(function ($q2) use ($attendance): void {
+                        $q2->where('data->contact_id', $attendance->contact_id)
+                            ->where('data->instance_id', $attendance->whatsapp_instance_id);
+                    });
+                }
+            })
+            ->update([
+                'read_at' => now(),
+                'updated_at' => now(),
+            ]);
     }
 
     private function resolveInstance(Contact $contact, User $operator): ?WhatsAppInstance

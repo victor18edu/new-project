@@ -211,12 +211,30 @@ class WhatsAppAttendanceTest extends TestCase
             'metadata' => ['preview' => 'Quero falar com atendente'],
         ]);
 
+        $notificationId = (string) \Illuminate\Support\Str::uuid();
+        \Illuminate\Support\Facades\DB::table('notifications')->insert([
+            'id' => $notificationId,
+            'type' => \App\Notifications\WhatsAppHumanHandoffRequested::class,
+            'notifiable_type' => User::class,
+            'notifiable_id' => $manager->id,
+            'data' => json_encode([
+                'type' => 'whatsapp_human_handoff',
+                'attendance_id' => $pending->id,
+                'contact_id' => $contact->id,
+                'instance_id' => null,
+            ]),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
         Sanctum::actingAs($manager, ['*']);
 
         $this->postJson('/api/v1/contacts/'.$contact->id.'/whatsapp-attendances')
             ->assertCreated()
             ->assertJsonPath('data.id', $pending->id)
             ->assertJsonPath('data.status', WhatsAppAttendance::STATUS_OPEN);
+
+        $this->assertNotNull(\Illuminate\Support\Facades\DB::table('notifications')->where('id', $notificationId)->value('read_at'));
 
         $pending->refresh();
         $this->assertSame($manager->id, $pending->operator_id);

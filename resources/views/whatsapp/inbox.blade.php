@@ -141,6 +141,24 @@
                     </div>
                 </div>
 
+                @if ($currentAttendance?->isPendingHuman())
+                    <div class="mx-4 mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900 sm:mx-6">
+                        <p class="text-sm font-semibold">Aguardando atendimento humano</p>
+                        <p class="mt-1 text-xs text-amber-800">
+                            {{ data_get($currentAttendance->metadata, 'summary') ?: 'Cliente aguardando atendimento humano.' }}
+                        </p>
+                        @if (data_get($currentAttendance->metadata, 'preview'))
+                            <p class="mt-2 text-xs text-amber-700">
+                                <span class="font-medium">Última mensagem do cliente:</span>
+                                {{ data_get($currentAttendance->metadata, 'preview') }}
+                            </p>
+                        @endif
+                        @if ($currentAttendance->started_at)
+                            <p class="mt-2 text-[11px] text-amber-700">Solicitado em {{ $currentAttendance->started_at->format('d/m/Y H:i') }}</p>
+                        @endif
+                    </div>
+                @endif
+
                 <div class="flex min-h-0 flex-1 flex-col p-4 sm:p-6">
                     @include('whatsapp._conversation', [
                         'contact' => $selected,
