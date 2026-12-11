@@ -75,6 +75,10 @@ class UserController extends BaseApiController
 
         $validated = $request->validated();
 
+        if (array_key_exists('role', $validated) && $validated['role'] !== $user->role) {
+            Gate::authorize('assignRole', $user);
+        }
+
         $user->update($validated);
 
         return $this->successResponse(

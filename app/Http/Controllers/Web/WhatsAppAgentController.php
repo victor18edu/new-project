@@ -9,6 +9,7 @@ use App\Models\WhatsAppInstance;
 use App\Support\ProspectingSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
 class WhatsAppAgentController extends Controller
@@ -17,6 +18,8 @@ class WhatsAppAgentController extends Controller
 
     public function edit(): View
     {
+        Gate::authorize('manage-whatsapp-agents');
+
         $agent = $this->agents->handle(WhatsAppAgent::TYPE_SUPPORT);
 
         return view('whatsapp.agent', [
@@ -26,6 +29,8 @@ class WhatsAppAgentController extends Controller
 
     public function update(Request $request): RedirectResponse
     {
+        Gate::authorize('manage-whatsapp-agents');
+
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'provider' => ['required', 'string', 'in:rules,groq'],
@@ -70,6 +75,8 @@ class WhatsAppAgentController extends Controller
 
     public function editProspecting(): View
     {
+        Gate::authorize('manage-whatsapp-agents');
+
         $agent = $this->agents->handle(WhatsAppAgent::TYPE_PROSPECTING);
 
         return view('whatsapp.prospecting-agent', [
@@ -85,6 +92,8 @@ class WhatsAppAgentController extends Controller
 
     public function updateProspecting(Request $request): RedirectResponse
     {
+        Gate::authorize('manage-whatsapp-agents');
+
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'provider' => ['required', 'string', 'in:rules,groq'],

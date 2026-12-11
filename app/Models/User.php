@@ -17,6 +17,11 @@ class User extends Authenticatable
 
     protected $fillable = ['name', 'email', 'password', 'phone', 'avatar_url', 'role', 'is_active', 'last_login_at'];
 
+    public function isAdmin(): bool
+    {
+        return $this->role === 'admin';
+    }
+
     protected $hidden = ['password', 'remember_token'];
 
     protected function casts(): array

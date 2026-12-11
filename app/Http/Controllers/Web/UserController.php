@@ -111,6 +111,10 @@ class UserController extends Controller
             $validated = array_intersect_key($validated, array_flip(['name', 'email', 'password']));
         }
 
+        if (array_key_exists('role', $validated) && $validated['role'] !== $user->role) {
+            Gate::authorize('assignRole', $user);
+        }
+
         $user->update($validated);
 
         return redirect()->route('web.users.index')
