@@ -27,7 +27,7 @@ class UserPolicy
      */
     public function create(User $user): bool
     {
-        return true;
+        return $user->isAdmin();
     }
 
     /**
@@ -35,7 +35,7 @@ class UserPolicy
      */
     public function update(User $user, User $model): bool
     {
-        return $user->id === $model->id || $this->isManager($user);
+        return $user->isAdmin() || $user->id === $model->id;
     }
 
     /**
@@ -43,11 +43,14 @@ class UserPolicy
      */
     public function delete(User $user, User $model): bool
     {
-        return $user->id === $model->id || $this->isManager($user);
+        return $user->isAdmin() || $user->id === $model->id;
     }
 
-    private function isManager(User $user): bool
+    /**
+     * Determine whether the user can change the role of another account.
+     */
+    public function assignRole(User $user, User $model): bool
     {
-        return in_array($user->role, ['admin', 'manager'], true);
+        return $user->isAdmin();
     }
 }

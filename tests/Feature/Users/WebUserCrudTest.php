@@ -157,18 +157,62 @@ class WebUserCrudTest extends TestCase
         $this->assertSame($originalEmail, $actor->fresh()->email);
     }
 
-    public function test_admin_and_manager_can_update_other_users(): void
+    public function test_admin_can_update_other_users_but_manager_cannot(): void
     {
-        foreach (['admin', 'manager'] as $role) {
-            $actor = User::factory()->create(['role' => $role]);
-            $target = User::factory()->create();
+        $admin = User::factory()->create(['role' => 'admin']);
+        $target = User::factory()->create();
 
-            $this->actingAs($actor)
-                ->put("/users/{$target->id}", ['name' => 'Alterado por gestor'])
-                ->assertRedirect('/users');
+        $this->actingAs($admin)
+            ->put("/users/{$target->id}", ['name' => 'Alterado pelo admin'])
+            ->assertRedirect('/users');
 
-            $this->assertSame('Alterado por gestor', $target->fresh()->name);
-        }
+        $this->assertSame('Alterado pelo admin', $target->fresh()->name);
+
+        $manager = User::factory()->create(['role' => 'manager']);
+        $otherTarget = User::factory()->create();
+
+        $this->actingAs($manager)
+            ->put("/users/{$otherTarget->id}", ['name' => 'Alterado pelo gestor'])
+            ->assertForbidden();
+
+        $this->assertNotSame('Alterado pelo gestor', $otherTarget->fresh()->name);
+    }
+
+    public function test_non_admin_cannot_create_users(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => 'manager']));
+
+        $this->post('/users', [
+            'name' => 'Usuário Indevido',
+            'email' => 'indevido@example.com',
+            'password' => 'Senha@123456',
+            'role' => 'admin',
+            'is_active' => 1,
+        ])->assertForbidden();
+
+        $this->assertDatabaseMissing('users', ['email' => 'indevido@example.com']);
+    }
+
+    public function test_non_admin_cannot_change_own_role(): void
+    {
+        $user = User::factory()->create(['role' => 'sales_rep']);
+
+        $this->actingAs($user)
+            ->put("/users/{$user->id}", ['role' => 'admin'])
+            ->assertForbidden();
+
+        $this->assertSame('sales_rep', $user->fresh()->role);
+    }
+
+    public function test_admin_can_change_user_role(): void
+    {
+        $this->actingAsAdmin();
+        $target = User::factory()->create(['role' => 'sales_rep']);
+
+        $this->put("/users/{$target->id}", ['role' => 'manager'])
+            ->assertRedirect('/users');
+
+        $this->assertSame('manager', $target->fresh()->role);
     }
 
     public function test_sales_rep_cannot_update_or_delete_other_users(): void

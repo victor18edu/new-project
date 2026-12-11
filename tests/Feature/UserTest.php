@@ -94,6 +94,8 @@ class UserTest extends TestCase
      */
     public function test_store_user_success(): void
     {
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']), ['*']);
+
         $response = $this->postJson('/api/v1/users', [
             'name' => 'Novo Usuário',
             'email' => 'novo@teste.com',
@@ -119,6 +121,8 @@ class UserTest extends TestCase
      */
     public function test_store_user_validation_error(): void
     {
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']), ['*']);
+
         $response = $this->postJson('/api/v1/users', []);
 
         $response->assertStatus(422);
@@ -128,6 +132,52 @@ class UserTest extends TestCase
             'password',
             'role',
         ]);
+    }
+
+    /**
+     * Teste: usuário comum não pode criar usuários.
+     */
+    public function test_store_user_is_forbidden_for_non_admin(): void
+    {
+        $response = $this->postJson('/api/v1/users', [
+            'name' => 'Usuário Indevido',
+            'email' => 'indevido@teste.com',
+            'password' => 'senha12345',
+            'role' => 'sales_rep',
+        ]);
+
+        $response->assertStatus(403);
+        $this->assertDatabaseMissing('users', ['email' => 'indevido@teste.com']);
+    }
+
+    /**
+     * Teste: usuário comum não pode alterar o próprio papel.
+     */
+    public function test_user_cannot_change_own_role(): void
+    {
+        $response = $this->putJson("/api/v1/users/{$this->user->id}", [
+            'role' => 'admin',
+        ]);
+
+        $response->assertStatus(403);
+        $this->assertSame('sales_rep', $this->user->fresh()->role);
+    }
+
+    /**
+     * Teste: administrador pode alterar o papel de outro usuário.
+     */
+    public function test_admin_can_change_user_role(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']), ['*']);
+
+        $target = User::factory()->create(['role' => 'sales_rep']);
+
+        $response = $this->putJson("/api/v1/users/{$target->id}", [
+            'role' => 'manager',
+        ]);
+
+        $response->assertStatus(200);
+        $this->assertSame('manager', $target->fresh()->role);
     }
 
     /**
