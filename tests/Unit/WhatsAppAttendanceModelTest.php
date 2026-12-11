@@ -60,6 +60,7 @@ class WhatsAppAttendanceModelTest extends TestCase
     {
         $this->assertSame([
             WhatsAppAttendance::STATUS_OPEN => 'Em andamento',
+            WhatsAppAttendance::STATUS_PENDING_HUMAN => 'Aguardando humano',
             WhatsAppAttendance::STATUS_CLOSED => 'Encerrado',
             WhatsAppAttendance::STATUS_TRANSFERRED => 'Transferido',
         ], WhatsAppAttendance::STATUS_LABELS);
