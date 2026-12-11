@@ -15,6 +15,25 @@ use Illuminate\Support\Facades\Auth;
 trait AuditableTrait
 {
     /**
+     * Attributes that must never be persisted in the audit trail.
+     *
+     * @var list<string>
+     */
+    private const SENSITIVE_ATTRIBUTES = [
+        'password',
+        'password_confirmation',
+        'remember_token',
+        'api_key',
+        'access_token',
+        'refresh_token',
+        'token',
+        'secret',
+        'client_secret',
+        'two_factor_secret',
+        'two_factor_recovery_codes',
+    ];
+
+    /**
      * Register the Eloquent listeners that feed the audit trail.
      */
     protected static function bootAuditableTrait(): void
@@ -103,7 +122,9 @@ trait AuditableTrait
      */
     protected static function filterAuditValues(array $values): array
     {
-        unset($values['password'], $values['remember_token']);
+        foreach (self::SENSITIVE_ATTRIBUTES as $attribute) {
+            unset($values[$attribute]);
+        }
 
         return $values;
     }

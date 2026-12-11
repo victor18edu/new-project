@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Segment;
 use App\Models\User;
+use App\Models\WhatsAppAgent;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -147,6 +148,39 @@ class AuditLogTest extends TestCase
 
         $this->assertArrayNotHasKey('password', $log->new_values);
         $this->assertArrayNotHasKey('remember_token', $log->new_values);
+    }
+
+    /**
+     * Teste: chaves de API não são gravadas no log de auditoria.
+     */
+    public function test_api_keys_are_not_logged(): void
+    {
+        $agent = WhatsAppAgent::query()->create([
+            'name' => 'Agente Auditado',
+            'type' => WhatsAppAgent::TYPE_SUPPORT,
+            'provider' => WhatsAppAgent::PROVIDER_RULES,
+            'api_key' => 'chave-secreta-criada',
+        ]);
+
+        $created = AuditLog::query()
+            ->where('auditable_type', WhatsAppAgent::class)
+            ->where('auditable_id', $agent->id)
+            ->where('event', 'created')
+            ->firstOrFail();
+
+        $this->assertArrayNotHasKey('api_key', $created->new_values);
+
+        $agent->update(['api_key' => 'chave-secreta-atualizada']);
+
+        $updated = AuditLog::query()
+            ->where('auditable_type', WhatsAppAgent::class)
+            ->where('auditable_id', $agent->id)
+            ->where('event', 'updated')
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->assertArrayNotHasKey('api_key', $updated->old_values);
+        $this->assertArrayNotHasKey('api_key', $updated->new_values);
     }
 
     /**
