@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Web\AuditLogController;
 use App\Http\Controllers\Web\CrmResourceController;
 use App\Http\Controllers\Web\DashboardController;
 use App\Http\Controllers\Web\NotificationController;
@@ -24,6 +25,11 @@ Route::middleware([
     Route::get('/dashboard', DashboardController::class)->name('dashboard');
 
     Route::resource('users', UserController::class)->names('web.users');
+
+    Route::get('auditoria', [AuditLogController::class, 'index'])
+        ->name('web.audit-logs.index');
+    Route::get('auditoria/{auditLog}', [AuditLogController::class, 'show'])
+        ->name('web.audit-logs.show');
 
     Route::get('notifications/{notification}/go', [NotificationController::class, 'go'])
         ->name('web.notifications.go');

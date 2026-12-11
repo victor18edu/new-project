@@ -22,6 +22,40 @@ class AuditLog extends BaseModel
 
     public const UPDATED_AT = null;
 
+    /**
+     * Attributes that must never be persisted or displayed in the audit trail.
+     *
+     * @var list<string>
+     */
+    public const SENSITIVE_ATTRIBUTES = [
+        'password',
+        'password_confirmation',
+        'remember_token',
+        'api_key',
+        'access_token',
+        'refresh_token',
+        'token',
+        'secret',
+        'client_secret',
+        'two_factor_secret',
+        'two_factor_recovery_codes',
+    ];
+
+    /**
+     * Remove sensitive attributes from a set of audit values.
+     *
+     * @param  array<string, mixed>  $values
+     * @return array<string, mixed>
+     */
+    public static function filterSensitiveValues(array $values): array
+    {
+        foreach (self::SENSITIVE_ATTRIBUTES as $attribute) {
+            unset($values[$attribute]);
+        }
+
+        return $values;
+    }
+
     protected function casts(): array
     {
         return [
