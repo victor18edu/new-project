@@ -33,6 +33,7 @@ class AppServiceProvider extends ServiceProvider
     {
         Gate::define('manage-whatsapp-connection', fn (User $user): bool => $user->isAdmin());
         Gate::define('manage-whatsapp-agents', fn (User $user): bool => $user->isAdmin());
+        Gate::define('view-audit-logs', fn (User $user): bool => $user->isAdmin());
 
         Event::listen(Login::class, IssueWebSessionToken::class);
         Event::listen(Logout::class, RevokeWebSessionToken::class);

@@ -15,7 +15,14 @@
         </div>
     </nav>
     <main class="container py-4" data-loading-root>
+        @isset($header)
+            <header class="mb-4">
+                {{ $header }}
+            </header>
+        @endisset
+
         @yield('content')
+        {{ $slot ?? '' }}
     </main>
 
     <x-loading-overlay />

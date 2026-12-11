@@ -72,14 +72,47 @@
                             </div>
                         </div>
 
-                        <div class="hidden items-center gap-3 sm:flex">
-                            <div class="text-right">
-                                <p class="text-sm font-medium text-slate-800">{{ Auth::user()->name }}</p>
-                                <p class="text-xs text-slate-500">{{ Auth::user()->email }}</p>
+                        <div class="relative" x-data="{ userMenuOpen: false }" @keydown.escape.window="userMenuOpen = false">
+                            <button type="button"
+                                    @click="userMenuOpen = !userMenuOpen"
+                                    :aria-expanded="userMenuOpen.toString()"
+                                    aria-haspopup="menu"
+                                    class="flex items-center gap-3 rounded-lg px-1 py-1 text-left transition hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                <div class="hidden text-right sm:block">
+                                    <p class="text-sm font-medium text-slate-800">{{ Auth::user()->name }}</p>
+                                    <p class="text-xs text-slate-500">{{ Auth::user()->email }}</p>
+                                </div>
+                                <span class="flex size-9 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700">
+                                    {{ strtoupper(mb_substr(Auth::user()->name, 0, 1)) }}
+                                </span>
+                                <svg class="hidden size-4 text-slate-400 sm:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6" />
+                                </svg>
+                            </button>
+
+                            <div x-cloak x-show="userMenuOpen" @click.away="userMenuOpen = false" class="absolute right-0 z-50 mt-2 w-56 overflow-hidden rounded-xl bg-white py-1 shadow-xl ring-1 ring-slate-200" role="menu">
+                                <div class="border-b border-slate-100 px-4 py-3 sm:hidden">
+                                    <p class="text-sm font-medium text-slate-900">{{ Auth::user()->name }}</p>
+                                    <p class="truncate text-xs text-slate-500">{{ Auth::user()->email }}</p>
+                                </div>
+
+                                <a href="{{ route('profile.show') }}" @click="userMenuOpen = false" class="flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50" role="menuitem">
+                                    <svg class="size-4 shrink-0 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6.75a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.5 19.5a7.5 7.5 0 0115 0" />
+                                    </svg>
+                                    Meu Perfil
+                                </a>
+
+                                <form method="POST" action="{{ route('logout') }}">
+                                    @csrf
+                                    <button type="submit" class="flex w-full items-center gap-3 px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50" role="menuitem">
+                                        <svg class="size-4 shrink-0 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" />
+                                        </svg>
+                                        Sair
+                                    </button>
+                                </form>
                             </div>
-                            <span class="flex size-9 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700">
-                                {{ strtoupper(mb_substr(Auth::user()->name, 0, 1)) }}
-                            </span>
                         </div>
                     </div>
                 </header>
